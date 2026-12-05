@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Nick Volpison (aka Nelson Volpiano Neto) and contributors
+
 use crate::error::StoreError;
 // HistoryTree is accessible via StoreInner, not directly in this module.
 use crate::tile::TileId;
