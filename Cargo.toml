@@ -6,6 +6,7 @@ license = "MIT"
 description = "Copy-on-write tiled image editing with undo history and disk-backed tiling"
 
 [dependencies]
+crc32fast = "1.4"
 
 [dev-dependencies]
 tempfile = "3"
