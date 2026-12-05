@@ -1,0 +1,46 @@
+use std::fmt;
+
+#[derive(Debug)]
+pub enum StoreError {
+    IoError(std::io::Error),
+    BranchNotFound(String),
+    NodeNotFound(usize),
+    TileNotFound(String),
+    CorruptTile(String),
+    CacheError(String),
+    HistoryError(String),
+}
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            StoreError::IoError(e) => write!(f, "IO error: {}", e),
+            StoreError::BranchNotFound(name) => write!(f, "Branch not found: {}", name),
+            StoreError::NodeNotFound(idx) => write!(f, "Node not found: {}", idx),
+            StoreError::TileNotFound(id) => write!(f, "Tile not found: {}", id),
+            StoreError::CorruptTile(id) => write!(f, "Corrupt tile: {}", id),
+            StoreError::CacheError(msg) => write!(f, "Cache error: {}", msg),
+            StoreError::HistoryError(msg) => write!(f, "History error: {}", msg),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+impl From<std::io::Error> for StoreError {
+    fn from(e: std::io::Error) -> Self {
+        StoreError::IoError(e)
+    }
+}
+
+impl From<String> for StoreError {
+    fn from(msg: String) -> Self {
+        StoreError::HistoryError(msg)
+    }
+}
+
+impl From<&str> for StoreError {
+    fn from(msg: &str) -> Self {
+        StoreError::HistoryError(msg.to_string())
+    }
+}

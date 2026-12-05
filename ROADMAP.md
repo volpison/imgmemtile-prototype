@@ -1,0 +1,72 @@
+# Roadmap: tiles, memory and history prototype
+
+## The question
+Can you edit an image larger than the RAM budget and keep history branches
+at a reasonable disk cost?
+
+## Done when
+- Strokes on two branches reload pixel-identical.
+- Purge frees only tiles that no remaining branch uses.
+- RAM and disk use are measured and written down.
+
+## Starting values (change them if measurements say so)
+| Setting | Value |
+|---|---|
+| Language | Rust, headless (no window, no GPU) |
+| Image | 8192 x 8192 RGBA8 (256 MiB decoded) |
+| Tile | 256 x 256 px (256 KiB) |
+| RAM budget for tiles | 64 MiB |
+| Time limit | 4 to 6 weeks, part-time |
+
+## How it works
+- An image version is a table: tile position -> tile ID.
+- Saved tiles never change. An edit creates new tiles (copy-on-write).
+- A history node holds its parent and the tiles it changed.
+- A branch is a name pointing at a node.
+- Over budget, the least recently used tile leaves RAM, after it is safely on disk.
+
+## Steps
+Finish and test each step before starting the next.
+
+### 0. Setup
+- [ ] Cargo library crate, README with the question above, MIT license
+- [ ] `cargo fmt --check`, `cargo clippy`, `cargo test` in CI (Windows and Linux)
+
+### 1. Tiles in RAM
+- [ ] Tile, tile ID and tile table; absent tiles count as blank
+- [ ] Read and write pixels across tile edges
+- Check: compare with a plain full-size buffer on a small image
+
+### 2. History tree
+- [ ] A test "stroke": fill a circle along a line (not a real brush)
+- [ ] Commit, undo, redo
+- [ ] Undo then edit creates a sibling branch; switch between branches
+- Check: each branch gives the same pixels after switching back and forth
+
+### 3. Disk and budget
+- [ ] Store tiles on disk with a checksum; write to a temporary file, then rename
+- [ ] LRU eviction under the RAM budget; reload on demand
+- [ ] If a write fails, keep the tile in RAM and report the error
+- Check: same pixels with a 64 MiB budget as with no limit
+- Check: a damaged or missing tile file is reported, never used silently
+
+### 4. Purge
+- [ ] Delete a branch, then remove only unreachable tiles
+- Check: all remaining branches are still pixel-identical
+
+### 5. Save and reopen
+- [ ] Save history and branches with a `schema_version`
+- Check: close, reopen and compare every branch
+
+### 6. Measure
+- [ ] Peak memory, disk use after 100 and 1,000 strokes, reload time
+- [ ] Compare tile sizes 128, 256 and 512
+- [ ] Try one compression method and record size and speed
+- [ ] Write RESULTS.md: hardware, build mode, settings, numbers, decision
+
+## What it is not
+- No window, pen input, real brush, layers or adjustments
+- No color management or other pixel formats yet
+- No merging or collaboration
+- No crash recovery
+- Not the final file format
