@@ -1,0 +1,6 @@
+{
+  "files": [
+    { "file": "Cargo.toml", "kind": "toml", "section": "package" },
+    { "file": "Cargo.lock", "kind": "regex", "pattern": "(name = \"tile-undo\"\\r?\\nversion = \")([^\"]+)(\")" }
+  ]
+}

@@ -1,0 +1,48 @@
+# Runs on every push to main and every pull request.
+# The docs check is language-neutral. Add the project's own jobs below (see docs/technical/testing.md).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Script tests (docs check, header check, version script)
+        run: node --test "scripts/*.test.mjs"
+
+      - name: Docs links and index
+        run: node scripts/check-docs.mjs
+
+      - name: Source file headers
+        run: node scripts/check-headers.mjs
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust components
+        run: rustup component add rustfmt clippy
+
+      - name: Formatting
+        run: cargo fmt --check
+
+      - name: Lints
+        run: cargo clippy --all-targets --locked
+
+      - name: Tests
+        run: cargo test --locked
