@@ -40,7 +40,10 @@ impl TileStore {
     }
 
     pub fn read_pixel(&self, img_x: u32, img_y: u32) -> Result<[u8; 4], StoreError> {
-        let mut inner = self.inner.lock().map_err(|e| StoreError::CacheError(e.to_string()))?;
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| StoreError::CacheError(e.to_string()))?;
         inner.read_pixel(img_x, img_y)
     }
 
@@ -50,7 +53,10 @@ impl TileStore {
         img_y: u32,
         color: [u8; 4],
     ) -> Result<HashMap<(u32, u32), TileId>, StoreError> {
-        let mut inner = self.inner.lock().map_err(|e| StoreError::CacheError(e.to_string()))?;
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| StoreError::CacheError(e.to_string()))?;
         inner.write_pixel(img_x, img_y, color)
     }
 
@@ -58,37 +64,58 @@ impl TileStore {
         &self,
         changes: &HashMap<(u32, u32), TileId>,
     ) -> Result<usize, StoreError> {
-        let mut inner = self.inner.lock().map_err(|e| StoreError::CacheError(e.to_string()))?;
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| StoreError::CacheError(e.to_string()))?;
         inner.commit_changes(changes)
     }
 
     pub fn purge(&self) -> Result<usize, StoreError> {
-        let mut inner = self.inner.lock().map_err(|e| StoreError::CacheError(e.to_string()))?;
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| StoreError::CacheError(e.to_string()))?;
         inner.purge()
     }
 
     pub fn ram_usage(&self) -> Result<usize, StoreError> {
-        let inner = self.inner.lock().map_err(|e| StoreError::CacheError(e.to_string()))?;
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|e| StoreError::CacheError(e.to_string()))?;
         Ok(inner.ram_usage())
     }
 
     pub fn cache_size(&self) -> Result<usize, StoreError> {
-        let inner = self.inner.lock().map_err(|e| StoreError::CacheError(e.to_string()))?;
+        let inner = self
+            .inner
+            .lock()
+            .map_err(|e| StoreError::CacheError(e.to_string()))?;
         Ok(inner.cache_size())
     }
 
     pub fn switch_branch(&self, name: &str) -> Result<(), StoreError> {
-        let mut inner = self.inner.lock().map_err(|e| StoreError::CacheError(e.to_string()))?;
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| StoreError::CacheError(e.to_string()))?;
         inner.switch_branch(name)
     }
 
     pub fn create_branch(&self, from: &str, to: &str) -> Result<(), StoreError> {
-        let mut inner = self.inner.lock().map_err(|e| StoreError::CacheError(e.to_string()))?;
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| StoreError::CacheError(e.to_string()))?;
         Ok(inner.history.branch(from, to)?)
     }
 
     pub fn delete_branch(&self, name: &str) -> Result<(), StoreError> {
-        let mut inner = self.inner.lock().map_err(|e| StoreError::CacheError(e.to_string()))?;
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| StoreError::CacheError(e.to_string()))?;
         Ok(inner.history.delete_branch(name)?)
     }
 }

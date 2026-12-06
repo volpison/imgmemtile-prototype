@@ -87,12 +87,8 @@ impl Tile {
             return Err("tile ID mismatch".to_string());
         }
 
-        let width = u32::from_le_bytes([
-            data[16], data[17], data[18], data[19],
-        ]);
-        let height = u32::from_le_bytes([
-            data[20], data[21], data[22], data[23],
-        ]);
+        let width = u32::from_le_bytes([data[16], data[17], data[18], data[19]]);
+        let height = u32::from_le_bytes([data[20], data[21], data[22], data[23]]);
 
         let content_end = data.len() - 4; // last 4 bytes are CRC
         let pixel_data = &data[24..content_end];
@@ -101,7 +97,8 @@ impl Tile {
         if pixel_data.len() != expected_len {
             return Err(format!(
                 "tile data length {} != expected {}",
-                pixel_data.len(), expected_len
+                pixel_data.len(),
+                expected_len
             ));
         }
 
