@@ -19,6 +19,10 @@ pub struct StoreInner {
     pub history: HistoryTree,
     current_branch: String,
     tile_size: u32,
+    /// Tiles edited since the last commit, by position. They are pinned in the cache.
+    pending: HashMap<(u32, u32), TileId>,
+    /// The next tile ID to hand out. Counting up keeps every ID unique.
+    next_tile_id: u64,
 }
 
 impl StoreInner {
@@ -45,6 +49,9 @@ impl StoreInner {
             history,
             current_branch: "master".to_string(),
             tile_size,
+            pending: HashMap::new(),
+            // 0 is left alone: it is the ID of "no tile yet".
+            next_tile_id: 1,
         })
     }
 
@@ -56,122 +63,108 @@ impl StoreInner {
         (img_x % self.tile_size, img_y % self.tile_size)
     }
 
-    pub fn read_pixel(&mut self, img_x: u32, img_y: u32) -> Result<[u8; 4], StoreError> {
-        let (tx, ty) = self.tile_pos(img_x, img_y);
-        let (lx, ly) = self.local_coord(img_x, img_y);
-
-        let head = self
+    /// The newest committed tile at `pos` on the current branch, if any.
+    ///
+    /// Walks from the branch head towards the root and stops at the first node that
+    /// changed this tile, so a newer tile always wins over an older one.
+    fn committed_tile_id(&self, pos: (u32, u32)) -> Result<Option<TileId>, StoreError> {
+        let mut idx = self
             .history
             .head(&self.current_branch)
             .ok_or(StoreError::BranchNotFound(self.current_branch.clone()))?;
-
-        let mut color = [0u8; 4];
-        let mut idx = head;
-        loop {
-            // Collect tile_id BEFORE dropping the borrow on self.history.
-            let tile_id = self
-                .history
-                .node(idx)
-                .ok_or(StoreError::NodeNotFound(idx))?
-                .changes
-                .get(&(tx, ty))
-                .copied();
-
-            if let Some(tile_id) = tile_id {
-                let tile = self.load_tile(&tile_id)?;
-                color = tile.pixel(lx, ly);
-            }
-
-            let parent = self
-                .history
-                .node(idx)
-                .ok_or(StoreError::NodeNotFound(idx))?
-                .parent;
-
-            match parent {
-                Some(parent) => idx = parent,
-                None => break,
-            }
-        }
-
-        Ok(color)
-    }
-
-    pub fn write_pixel(
-        &mut self,
-        img_x: u32,
-        img_y: u32,
-        color: [u8; 4],
-    ) -> Result<HashMap<(u32, u32), TileId>, StoreError> {
-        let (tx, ty) = self.tile_pos(img_x, img_y);
-        let (lx, ly) = self.local_coord(img_x, img_y);
-
-        let mut tile = self.load_tile_for_position(tx, ty)?;
-
-        tile.set_pixel(lx, ly, color);
-        let _new_id = self.compute_tile_id(&tile);
-
-        let id = self.cache.insert(tile);
-
-        let mut map = HashMap::new();
-        map.insert((tx, ty), id);
-        Ok(map)
-    }
-
-    fn load_tile_for_position(&mut self, tx: u32, ty: u32) -> Result<Tile, StoreError> {
-        let head = self
-            .history
-            .head(&self.current_branch)
-            .ok_or(StoreError::BranchNotFound(self.current_branch.clone()))?;
-
-        let mut tile_id: Option<TileId> = None;
-        let mut idx = head;
 
         loop {
             let node = self
                 .history
                 .node(idx)
                 .ok_or(StoreError::NodeNotFound(idx))?;
-
-            if let Some(id) = node.changes.get(&(tx, ty)) {
-                tile_id = Some(*id);
+            if let Some(id) = node.changes.get(&pos) {
+                return Ok(Some(*id));
             }
-
-            let parent = node.parent;
-
-            match parent {
+            match node.parent {
                 Some(parent) => idx = parent,
-                None => break,
+                None => return Ok(None),
             }
         }
+    }
 
-        if let Some(id) = tile_id {
-            self.load_tile(&id)
-        } else {
-            Ok(Tile::new(
-                TileId([0u8; 16]),
-                tx,
-                ty,
-                self.tile_size,
-                self.tile_size,
-            ))
+    /// The tile to show at `pos`: an uncommitted edit if there is one, else the committed tile.
+    fn current_tile_id(&self, pos: (u32, u32)) -> Result<Option<TileId>, StoreError> {
+        if let Some(id) = self.pending.get(&pos) {
+            return Ok(Some(*id));
         }
+        self.committed_tile_id(pos)
+    }
+
+    fn new_tile_id(&mut self) -> TileId {
+        let mut bytes = [0u8; 16];
+        bytes[..8].copy_from_slice(&self.next_tile_id.to_le_bytes());
+        self.next_tile_id += 1;
+        TileId(bytes)
+    }
+
+    pub fn read_pixel(&mut self, img_x: u32, img_y: u32) -> Result<[u8; 4], StoreError> {
+        let pos = self.tile_pos(img_x, img_y);
+        let (lx, ly) = self.local_coord(img_x, img_y);
+
+        match self.current_tile_id(pos)? {
+            Some(id) => Ok(self.load_tile(&id)?.pixel(lx, ly)),
+            None => Ok([0u8; 4]),
+        }
+    }
+
+    /// Change one pixel. The edit stays pending until `commit_changes`.
+    ///
+    /// The first edit of a tile after a commit copies it under a new ID, so older versions
+    /// stay untouched. Later edits of the same tile change that copy in place.
+    pub fn write_pixel(
+        &mut self,
+        img_x: u32,
+        img_y: u32,
+        color: [u8; 4],
+    ) -> Result<HashMap<(u32, u32), TileId>, StoreError> {
+        let pos = self.tile_pos(img_x, img_y);
+        let (lx, ly) = self.local_coord(img_x, img_y);
+
+        let id = match self.pending.get(&pos).copied() {
+            Some(id) => {
+                let tile = self
+                    .cache
+                    .get(&id)
+                    .ok_or_else(|| StoreError::TileNotFound(id.to_string()))?;
+                tile.set_pixel(lx, ly, color);
+                id
+            }
+            None => {
+                let new_id = self.new_tile_id();
+                let mut tile = match self.committed_tile_id(pos)? {
+                    Some(old_id) => self.load_tile(&old_id)?,
+                    None => Tile::new(new_id, pos.0, pos.1, self.tile_size, self.tile_size),
+                };
+                tile.id = new_id;
+                tile.set_pixel(lx, ly, color);
+                self.cache.insert(tile);
+                // Not on disk yet: it must stay in RAM until it is committed.
+                self.cache.pin(new_id);
+                self.pending.insert(pos, new_id);
+                new_id
+            }
+        };
+
+        Ok(HashMap::from([(pos, id)]))
     }
 
     pub fn commit_changes(
         &mut self,
         changes: &HashMap<(u32, u32), TileId>,
     ) -> Result<usize, StoreError> {
-        for (_pos, tile_id) in changes.iter() {
-            let tile_bytes = {
-                if let Some(entry) = self.cache.map.get(&tile_id) {
-                    entry.tile.to_bytes()
-                } else {
-                    return Err(StoreError::TileNotFound(tile_id.to_string()));
-                }
+        for tile_id in changes.values() {
+            let tile_bytes = match self.cache.map.get(tile_id) {
+                Some(entry) => entry.tile.to_bytes(),
+                None => return Err(StoreError::TileNotFound(tile_id.to_string())),
             };
 
-            self.persist_tile(&tile_id, &tile_bytes)?;
+            self.persist_tile(tile_id, &tile_bytes)?;
         }
 
         let head = self
@@ -183,6 +176,11 @@ impl StoreInner {
 
         for (&pos, &id) in changes {
             self.tile_table.insert(pos, id);
+            // The tile is on disk now, so it may leave RAM again.
+            if self.pending.get(&pos) == Some(&id) {
+                self.pending.remove(&pos);
+                self.cache.unpin(&id);
+            }
         }
 
         self.history.switch(&self.current_branch, new_node)?;
@@ -223,17 +221,6 @@ impl StoreInner {
         fs::rename(&temp_path, &final_path).map_err(|e| StoreError::IoError(e))?;
 
         Ok(())
-    }
-
-    fn compute_tile_id(&self, tile: &Tile) -> TileId {
-        let mut hash = crc32fast::hash(&tile.data);
-        hash ^= (tile.x as u32).wrapping_mul(0x9e3779b9);
-        hash ^= (tile.y as u32).wrapping_mul(0x9e3779b9);
-
-        let mut id_bytes = [0u8; 16];
-        id_bytes[0..4].copy_from_slice(&hash.to_le_bytes());
-        id_bytes[4..12].copy_from_slice(&tile.data[0..8]);
-        TileId(id_bytes)
     }
 
     pub fn purge(&mut self) -> Result<usize, StoreError> {
