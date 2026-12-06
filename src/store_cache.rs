@@ -34,7 +34,9 @@ impl TileCache {
         self.next_order += 1;
 
         while self.used_bytes + bytes > self.max_bytes && !self.map.is_empty() {
-            let lru_id = self.map.iter()
+            let lru_id = self
+                .map
+                .iter()
                 .min_by_key(|(_, entry)| entry.order)
                 .map(|(id, _)| *id)
                 .unwrap();

@@ -3,9 +3,9 @@
 
 use crate::error::StoreError;
 use crate::history::HistoryTree;
-use crate::tile::{Tile, TileId};
 use crate::store::StoreConfig;
 use crate::store_cache::TileCache;
+use crate::tile::{Tile, TileId};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
@@ -60,16 +60,18 @@ impl StoreInner {
         let (tx, ty) = self.tile_pos(img_x, img_y);
         let (lx, ly) = self.local_coord(img_x, img_y);
 
-        let head = self.history.head(&self.current_branch)
-            .ok_or(StoreError::BranchNotFound(
-                self.current_branch.clone(),
-            ))?;
+        let head = self
+            .history
+            .head(&self.current_branch)
+            .ok_or(StoreError::BranchNotFound(self.current_branch.clone()))?;
 
         let mut color = [0u8; 4];
         let mut idx = head;
         loop {
             // Collect tile_id BEFORE dropping the borrow on self.history.
-            let tile_id = self.history.node(idx)
+            let tile_id = self
+                .history
+                .node(idx)
                 .ok_or(StoreError::NodeNotFound(idx))?
                 .changes
                 .get(&(tx, ty))
@@ -80,7 +82,9 @@ impl StoreInner {
                 color = tile.pixel(lx, ly);
             }
 
-            let parent = self.history.node(idx)
+            let parent = self
+                .history
+                .node(idx)
                 .ok_or(StoreError::NodeNotFound(idx))?
                 .parent;
 
@@ -115,16 +119,18 @@ impl StoreInner {
     }
 
     fn load_tile_for_position(&mut self, tx: u32, ty: u32) -> Result<Tile, StoreError> {
-        let head = self.history.head(&self.current_branch)
-            .ok_or(StoreError::BranchNotFound(
-                self.current_branch.clone(),
-            ))?;
+        let head = self
+            .history
+            .head(&self.current_branch)
+            .ok_or(StoreError::BranchNotFound(self.current_branch.clone()))?;
 
         let mut tile_id: Option<TileId> = None;
         let mut idx = head;
 
         loop {
-            let node = self.history.node(idx)
+            let node = self
+                .history
+                .node(idx)
                 .ok_or(StoreError::NodeNotFound(idx))?;
 
             if let Some(id) = node.changes.get(&(tx, ty)) {
@@ -143,7 +149,11 @@ impl StoreInner {
             self.load_tile(&id)
         } else {
             Ok(Tile::new(
-                TileId([0u8; 16]), tx, ty, self.tile_size, self.tile_size,
+                TileId([0u8; 16]),
+                tx,
+                ty,
+                self.tile_size,
+                self.tile_size,
             ))
         }
     }
@@ -164,10 +174,10 @@ impl StoreInner {
             self.persist_tile(&tile_id, &tile_bytes)?;
         }
 
-        let head = self.history.head(&self.current_branch)
-            .ok_or(StoreError::BranchNotFound(
-                self.current_branch.clone(),
-            ))?;
+        let head = self
+            .history
+            .head(&self.current_branch)
+            .ok_or(StoreError::BranchNotFound(self.current_branch.clone()))?;
 
         let new_node = self.history.commit(head, changes);
 
@@ -193,8 +203,7 @@ impl StoreInner {
 
         let data = fs::read(&tile_path).map_err(|e| StoreError::IoError(e))?;
 
-        let tile = Tile::from_bytes(&data, id)
-            .map_err(|msg| StoreError::CorruptTile(msg))?;
+        let tile = Tile::from_bytes(&data, id).map_err(|msg| StoreError::CorruptTile(msg))?;
 
         self.cache.insert(tile.clone());
 
@@ -206,16 +215,12 @@ impl StoreInner {
         let final_path = self.disk_path.join(format!("{}.bin", id));
 
         {
-            let mut file = fs::File::create(&temp_path)
-                .map_err(|e| StoreError::IoError(e))?;
-            file.write_all(data)
-                .map_err(|e| StoreError::IoError(e))?;
-            file.flush()
-                .map_err(|e| StoreError::IoError(e))?;
+            let mut file = fs::File::create(&temp_path).map_err(|e| StoreError::IoError(e))?;
+            file.write_all(data).map_err(|e| StoreError::IoError(e))?;
+            file.flush().map_err(|e| StoreError::IoError(e))?;
         }
 
-        fs::rename(&temp_path, &final_path)
-            .map_err(|e| StoreError::IoError(e))?;
+        fs::rename(&temp_path, &final_path).map_err(|e| StoreError::IoError(e))?;
 
         Ok(())
     }
@@ -237,7 +242,9 @@ impl StoreInner {
         for branch in self.history.branches.values() {
             let mut idx = branch.node;
             loop {
-                let node = self.history.node(idx)
+                let node = self
+                    .history
+                    .node(idx)
                     .ok_or(StoreError::NodeNotFound(idx))?;
                 for &tile_id in node.changes.values() {
                     referenced.insert(tile_id);
@@ -255,9 +262,7 @@ impl StoreInner {
                 let entry = entry?;
                 let path = entry.path();
                 if path.extension() == Some("bin".as_ref()) {
-                    let filename = path.file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("");
+                    let filename = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
 
                     if filename.starts_with(".tmp_") {
                         fs::remove_file(&path).ok();
@@ -268,9 +273,7 @@ impl StoreInner {
                         let mut id_bytes = [0u8; 16];
                         let mut valid = true;
                         for i in 0..16 {
-                            match u8::from_str_radix(
-                                &filename[i * 2..i * 2 + 2], 16,
-                            ) {
+                            match u8::from_str_radix(&filename[i * 2..i * 2 + 2], 16) {
                                 Ok(byte) => id_bytes[i] = byte,
                                 Err(_) => {
                                     valid = false;

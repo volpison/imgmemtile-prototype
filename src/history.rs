@@ -42,10 +42,13 @@ impl HistoryTree {
     }
 
     pub fn init_master(&mut self) {
-        self.branches.insert("master".to_string(), Branch {
-            name: "master".to_string(),
-            node: 0,
-        });
+        self.branches.insert(
+            "master".to_string(),
+            Branch {
+                name: "master".to_string(),
+                node: 0,
+            },
+        );
     }
 
     pub fn head(&self, name: &str) -> Option<usize> {
@@ -69,17 +72,21 @@ impl HistoryTree {
     }
 
     pub fn branch(&mut self, from_branch: &str, to_branch: &str) -> Result<(), String> {
-        let parent_node = self.head(from_branch)
+        let parent_node = self
+            .head(from_branch)
             .ok_or_else(|| format!("source branch '{}' not found", from_branch))?;
 
         if self.branches.contains_key(to_branch) {
             return Err(format!("target branch '{}' already exists", to_branch));
         }
 
-        self.branches.insert(to_branch.to_string(), Branch {
-            name: to_branch.to_string(),
-            node: parent_node,
-        });
+        self.branches.insert(
+            to_branch.to_string(),
+            Branch {
+                name: to_branch.to_string(),
+                node: parent_node,
+            },
+        );
         Ok(())
     }
 
@@ -92,7 +99,9 @@ impl HistoryTree {
     }
 
     pub fn undo(&mut self, branch: &str) -> Result<(), String> {
-        let node_idx = self.head(branch).ok_or_else(|| format!("branch '{}' not found", branch))?;
+        let node_idx = self
+            .head(branch)
+            .ok_or_else(|| format!("branch '{}' not found", branch))?;
         let parent = self.nodes[node_idx]
             .parent
             .ok_or_else(|| "already at root".to_string())?;
@@ -104,7 +113,9 @@ impl HistoryTree {
         if name == "master" {
             return Err("cannot delete master".to_string());
         }
-        self.branches.remove(name).ok_or_else(|| format!("branch '{}' not found", name))?;
+        self.branches
+            .remove(name)
+            .ok_or_else(|| format!("branch '{}' not found", name))?;
         Ok(())
     }
 }
