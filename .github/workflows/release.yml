@@ -32,8 +32,8 @@ jobs:
       - name: Source file headers
         run: node scripts/check-headers.mjs
 
-      # Add the project's own tests and build here, on the platform users have.
-      # Never ship from code whose tests fail.
+      - name: Rust tests
+        run: cargo test --locked
 
       - name: Create the draft release
         env:
