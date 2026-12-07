@@ -22,8 +22,18 @@ impl fmt::Display for StoreError {
             StoreError::IoError(e) => write!(f, "IO error: {}", e),
             StoreError::BranchNotFound(name) => write!(f, "Branch not found: {}", name),
             StoreError::NodeNotFound(idx) => write!(f, "Node not found: {}", idx),
-            StoreError::TileNotFound(id) => write!(f, "Tile not found: {}", id),
-            StoreError::CorruptTile(id) => write!(f, "Corrupt tile: {}", id),
+            StoreError::TileNotFound(id) => write!(
+                f,
+                "The tile file {}.bin is missing from the tile folder. It may have been deleted or moved; \
+                 put it back, or go back to an earlier version.",
+                id
+            ),
+            StoreError::CorruptTile(what) => write!(
+                f,
+                "The tile file {} is damaged and was not used. Restore it from a backup, \
+                 or go back to an earlier version.",
+                what
+            ),
             StoreError::CacheError(msg) => write!(f, "Cache error: {}", msg),
             StoreError::HistoryError(msg) => write!(f, "History error: {}", msg),
             StoreError::UncommittedEdits => write!(

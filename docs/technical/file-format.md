@@ -11,3 +11,5 @@ Each tile is a file named after its ID, ending in `.bin`:
 | 4 | Height, little-endian |
 | width x height x 4 | RGBA8 pixels |
 | 4 | CRC32 of the pixels only |
+
+When a tile is read, the ID, the size (checked against the length of the pixels) and the checksum must all match, or the file is refused. The checksum does not cover the header, so a damaged size that still fits the length (for example width and height swapped) would not be noticed. A later format version could cover the whole file.

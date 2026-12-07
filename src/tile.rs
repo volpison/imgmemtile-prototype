@@ -94,12 +94,14 @@ impl Tile {
         let content_end = data.len() - 4; // last 4 bytes are CRC
         let pixel_data = &data[24..content_end];
 
-        let expected_len = (width * height * 4) as usize;
-        if pixel_data.len() != expected_len {
+        // A damaged header can hold huge sizes, so do this sum without overflow.
+        let expected_len = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(4));
+        if expected_len != Some(pixel_data.len() as u64) {
             return Err(format!(
-                "tile data length {} != expected {}",
-                pixel_data.len(),
-                expected_len
+                "tile data length {} does not match the size in its header",
+                pixel_data.len()
             ));
         }
 
@@ -129,6 +131,15 @@ impl Tile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_size_in_the_header_is_an_error_not_a_crash() {
+        let id = TileId([1u8; 16]);
+        let mut bytes = Tile::new(id, 0, 0, 4, 4).to_bytes();
+        bytes[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(Tile::from_bytes(&bytes, &id).is_err());
+    }
 
     #[test]
     fn tile_roundtrip() {

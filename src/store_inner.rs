@@ -219,7 +219,8 @@ impl StoreInner {
 
         let data = fs::read(&tile_path).map_err(|e| StoreError::IoError(e))?;
 
-        let tile = Tile::from_bytes(&data, id).map_err(|msg| StoreError::CorruptTile(msg))?;
+        let tile = Tile::from_bytes(&data, id)
+            .map_err(|msg| StoreError::CorruptTile(format!("{} ({})", id, msg)))?;
 
         self.cache.insert(tile.clone());
 
@@ -230,13 +231,19 @@ impl StoreInner {
         let temp_path = self.disk_path.join(format!(".tmp_{}.bin", id));
         let final_path = self.disk_path.join(format!("{}.bin", id));
 
-        {
-            let mut file = fs::File::create(&temp_path).map_err(|e| StoreError::IoError(e))?;
-            file.write_all(data).map_err(|e| StoreError::IoError(e))?;
-            file.flush().map_err(|e| StoreError::IoError(e))?;
-        }
+        let written = (|| -> std::io::Result<()> {
+            let mut file = fs::File::create(&temp_path)?;
+            file.write_all(data)?;
+            file.flush()?;
+            drop(file);
+            fs::rename(&temp_path, &final_path)
+        })();
 
-        fs::rename(&temp_path, &final_path).map_err(|e| StoreError::IoError(e))?;
+        if let Err(e) = written {
+            // Do not leave half-written files behind.
+            let _ = fs::remove_file(&temp_path);
+            return Err(StoreError::IoError(e));
+        }
 
         Ok(())
     }
