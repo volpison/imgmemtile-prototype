@@ -109,6 +109,12 @@ impl TileCache {
         self.pinned.remove(id);
     }
 
+    /// Remove a tile from RAM for good, pinned or not. Only for edits that are being thrown away.
+    pub fn discard(&mut self, id: &TileId) {
+        self.pinned.remove(id);
+        self.evict(*id);
+    }
+
     fn evict(&mut self, id: TileId) {
         if let Some(entry) = self.map.remove(&id) {
             self.used_bytes -= entry.bytes;
@@ -239,6 +245,20 @@ mod tests {
         assert_eq!(cache.used_bytes, 64 * 1024);
         assert!(cache.map.contains_key(&id(19_999)));
         assert!(!cache.map.contains_key(&id(0)));
+    }
+
+    #[test]
+    fn a_discarded_tile_is_gone_even_if_pinned() {
+        let mut cache = TileCache::new(1000);
+        cache.insert(tile(1));
+        cache.pin(TileId([1; 16]));
+        cache.discard(&TileId([1; 16]));
+        assert!(cache.map.is_empty());
+        assert_eq!(cache.used_bytes, 0);
+        // The pin went with it, so the all-pinned shortcut stays right.
+        cache.insert(tile(2));
+        cache.insert(tile(3));
+        assert_eq!(cache.map.len(), 2);
     }
 
     #[test]

@@ -13,6 +13,7 @@ pub enum StoreError {
     CacheError(String),
     HistoryError(String),
     FolderInUse(String),
+    UncommittedEdits,
 }
 
 impl fmt::Display for StoreError {
@@ -25,6 +26,10 @@ impl fmt::Display for StoreError {
             StoreError::CorruptTile(id) => write!(f, "Corrupt tile: {}", id),
             StoreError::CacheError(msg) => write!(f, "Cache error: {}", msg),
             StoreError::HistoryError(msg) => write!(f, "History error: {}", msg),
+            StoreError::UncommittedEdits => write!(
+                f,
+                "There are edits that are not committed yet. Commit them or discard them first."
+            ),
             StoreError::FolderInUse(path) => write!(
                 f,
                 "The folder {} is already used by another tile store. Close the other one, \
