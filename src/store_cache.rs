@@ -37,7 +37,9 @@ impl TileCache {
     pub fn insert(&mut self, tile: Tile) -> TileId {
         let bytes = tile.size_bytes();
         let id = tile.id;
-        // Replacing a tile must not count it twice.
+        // Replacing a tile must not count it twice. Its pin is set aside while it is out of
+        // the map, so "every pinned tile is in the map" stays true, and put back after.
+        let was_pinned = self.pinned.remove(&id);
         self.evict(id);
         let order = self.next_order;
         self.next_order += 1;
@@ -46,6 +48,9 @@ impl TileCache {
 
         self.map.insert(id, CachedTile { tile, bytes, order });
         self.used_bytes += bytes;
+        if was_pinned {
+            self.pinned.insert(id);
+        }
 
         id
     }
@@ -71,9 +76,27 @@ impl TileCache {
         }
     }
 
-    /// Bring RAM use back within the budget by dropping unpinned tiles.
+    /// Bring RAM use back within the budget by dropping unpinned tiles, least recently used
+    /// first. Pinned tiles stay, so the cache can remain over budget.
+    ///
+    /// The candidates are sorted once, so a big batch costs n log n, not n squared.
     pub fn shrink_to_budget(&mut self) {
-        self.make_room(0);
+        if self.used_bytes <= self.max_bytes {
+            return;
+        }
+        let mut candidates: Vec<(u64, TileId)> = self
+            .map
+            .iter()
+            .filter(|(id, _)| !self.pinned.contains(id))
+            .map(|(id, entry)| (entry.order, *id))
+            .collect();
+        candidates.sort_unstable_by_key(|(order, _)| *order);
+        for (_, id) in candidates {
+            if self.used_bytes <= self.max_bytes {
+                break;
+            }
+            self.evict(id);
+        }
     }
 
     /// Keep this tile in RAM until it is unpinned.
@@ -180,6 +203,42 @@ mod tests {
         cache.pin(TileId([2; 16]));
         cache.shrink_to_budget();
         assert_eq!(cache.map.len(), 2);
+    }
+
+    #[test]
+    fn replacing_a_pinned_tile_keeps_it_pinned_and_still_makes_room() {
+        let mut cache = TileCache::new(64);
+        cache.insert(tile(1));
+        cache.pin(TileId([1; 16]));
+        cache.insert(tile(2));
+        cache.insert(tile(1));
+        assert!(!cache.map.contains_key(&TileId([2; 16])));
+        assert_eq!(cache.used_bytes, 64);
+        // Still pinned: another insert cannot push it out.
+        cache.insert(tile(3));
+        assert!(cache.map.contains_key(&TileId([1; 16])));
+    }
+
+    #[test]
+    fn shrinking_a_big_batch_keeps_the_most_recent_tiles() {
+        // 20,000 tiles of 64 bytes into a 64 KiB budget (1,024 tiles).
+        let mut cache = TileCache::new(64 * 1024);
+        let id = |n: u32| {
+            let mut bytes = [0u8; 16];
+            bytes[..4].copy_from_slice(&n.to_le_bytes());
+            TileId(bytes)
+        };
+        for n in 0..20_000u32 {
+            cache.insert(Tile::new(id(n), 0, 0, 4, 4));
+            cache.pin(id(n));
+        }
+        for n in 0..20_000u32 {
+            cache.unpin(&id(n));
+        }
+        cache.shrink_to_budget();
+        assert_eq!(cache.used_bytes, 64 * 1024);
+        assert!(cache.map.contains_key(&id(19_999)));
+        assert!(!cache.map.contains_key(&id(0)));
     }
 
     #[test]
