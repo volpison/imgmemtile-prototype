@@ -44,9 +44,9 @@ Finish and test each step before starting the next.
 - Check: each branch gives the same pixels after switching back and forth
 
 ### 3. Disk and budget
-- [ ] Store tiles on disk with a checksum; write to a temporary file, then rename
-- [ ] LRU eviction under the RAM budget; reload on demand
-- [ ] If a write fails, keep the tile in RAM and report the error
+- [x] Store tiles on disk with a checksum; write to a temporary file, then rename
+- [x] LRU eviction under the RAM budget; reload on demand
+- [x] If a write fails, keep the tile in RAM and report the error
 - Check: same pixels with a 64 MiB budget as with no limit
 - Check: a damaged or missing tile file is reported, never used silently
 

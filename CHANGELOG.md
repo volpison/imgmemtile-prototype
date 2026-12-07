@@ -9,14 +9,18 @@ All notable changes are listed here (Keep a Changelog, SemVer).
 - Project guidelines, documentation and automated checks.
 - A test that compares the store with a plain pixel buffer, with a large and a tiny RAM budget.
 - Tests for undo, redo, branches and purge, checked against plain pixel buffers.
+- Tests for the RAM budget (same pixels with a small, a 64 MiB and no budget), failed writes, and missing or damaged tile files.
 
 ### Changed
+- A missing or damaged tile file now gives a plain error that names the tile and says what to do. A damaged file is never used, and never kept in RAM.
+- A failed write of a tile leaves no half-written file behind. The edit stays in RAM and the commit can be tried again.
 - Undo and redo step along a branch. Editing after an undo keeps the undone work instead of replacing it: on a new branch (such as `master-undone`), unless another branch already keeps that work, in which case no new branch is made.
 - Undo, redo and switching branches refuse to run while there are uncommitted edits; they can be discarded first.
 - The current branch cannot be deleted.
 - A tile folder can be used by one store at a time (a `.lock` file); a second store gets a plain error.
 
 ### Fixed
+- A tile file with a damaged size in its header could crash the program instead of giving an error.
 - New tiles all shared one ID, so edits in different tiles overwrote each other.
 - Several edits in one tile before a commit lost all but the last.
 - An older tile could win over a newer one when reading.
