@@ -42,7 +42,22 @@ impl TileCache {
         let order = self.next_order;
         self.next_order += 1;
 
-        while self.used_bytes + bytes > self.max_bytes {
+        self.make_room(bytes);
+
+        self.map.insert(id, CachedTile { tile, bytes, order });
+        self.used_bytes += bytes;
+
+        id
+    }
+
+    /// Drop least recently used tiles until `extra` more bytes fit in the budget.
+    fn make_room(&mut self, extra: usize) {
+        while self.used_bytes + extra > self.max_bytes {
+            // Every pinned tile is in the map, so if they are all pinned nothing can go.
+            // Checking this first avoids scanning the whole map for nothing.
+            if self.map.len() <= self.pinned.len() {
+                break;
+            }
             let lru = self
                 .map
                 .iter()
@@ -54,11 +69,11 @@ impl TileCache {
                 None => break,
             }
         }
+    }
 
-        self.map.insert(id, CachedTile { tile, bytes, order });
-        self.used_bytes += bytes;
-
-        id
+    /// Bring RAM use back within the budget by dropping unpinned tiles.
+    pub fn shrink_to_budget(&mut self) {
+        self.make_room(0);
     }
 
     /// Keep this tile in RAM until it is unpinned.
@@ -139,6 +154,32 @@ mod tests {
         }
         assert_eq!(cache.map.len(), 3);
         assert_eq!(cache.used_bytes, 192);
+    }
+
+    #[test]
+    fn shrinking_drops_unpinned_tiles_until_within_budget() {
+        let mut cache = TileCache::new(64);
+        for n in 1..=3 {
+            cache.insert(tile(n));
+            cache.pin(TileId([n; 16]));
+        }
+        for n in 1..=3 {
+            cache.unpin(&TileId([n; 16]));
+        }
+        cache.shrink_to_budget();
+        assert_eq!(cache.used_bytes, 64);
+        assert!(cache.map.contains_key(&TileId([3; 16])));
+    }
+
+    #[test]
+    fn shrinking_keeps_pinned_tiles() {
+        let mut cache = TileCache::new(64);
+        cache.insert(tile(1));
+        cache.pin(TileId([1; 16]));
+        cache.insert(tile(2));
+        cache.pin(TileId([2; 16]));
+        cache.shrink_to_budget();
+        assert_eq!(cache.map.len(), 2);
     }
 
     #[test]

@@ -11,6 +11,9 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
+/// Created in the tile folder while a store uses it, removed when the store is dropped.
+const LOCK_FILE: &str = ".lock";
+
 /// Internal state — behind a Mutex in TileStore.
 pub struct StoreInner {
     disk_path: PathBuf,
@@ -23,6 +26,12 @@ pub struct StoreInner {
     pending: HashMap<(u32, u32), TileId>,
     /// The next tile ID to hand out. Counting up keeps every ID unique.
     next_tile_id: u64,
+}
+
+impl Drop for StoreInner {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.disk_path.join(LOCK_FILE));
+    }
 }
 
 impl StoreInner {
@@ -38,6 +47,19 @@ impl StoreInner {
         let ram_budget = config.ram_budget_bytes;
 
         fs::create_dir_all(&disk_path)?;
+
+        // One live store per folder: tile IDs are only unique within one store.
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(disk_path.join(LOCK_FILE))
+        {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(StoreError::FolderInUse(disk_path.display().to_string()));
+            }
+            Err(e) => return Err(e.into()),
+        }
 
         let mut history = HistoryTree::new();
         history.init_master();
@@ -182,6 +204,9 @@ impl StoreInner {
                 self.cache.unpin(&id);
             }
         }
+
+        // Committed tiles are on disk, so the RAM budget applies to them again.
+        self.cache.shrink_to_budget();
 
         self.history.switch(&self.current_branch, new_node)?;
 

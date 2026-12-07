@@ -1,6 +1,6 @@
 # File format
 
-Only tiles are written to disk. History and branches are not saved yet, and there is no `schema_version`; both belong to roadmap step 5. Nothing here is stable.
+Only tiles are written to disk, plus a `.lock` file while a store is using the folder (if a crash leaves it behind, delete it). History and branches are not saved yet, and there is no `schema_version`; both belong to roadmap step 5. Nothing here is stable.
 
 Each tile is a file named after its ID, ending in `.bin`:
 

@@ -178,7 +178,41 @@ fn edits_that_are_not_committed_yet_stay_in_ram_over_budget() {
 
     store.commit_changes(&changes).unwrap();
 
+    // Once they are on disk, the budget applies again straight away.
+    assert_eq!(store.cache_size().unwrap(), 1);
+    assert_eq!(store.ram_usage().unwrap(), TILE_BYTES);
+
     for (i, color) in [RED, GREEN, BLUE].into_iter().enumerate() {
         assert_eq!(store.read_pixel(i as u32 * TILE, 0).unwrap(), color);
     }
+}
+
+#[test]
+fn a_second_store_cannot_use_a_folder_that_is_in_use() {
+    let dir = TestDir::new("folder-lock");
+    let first = dir.store(1 << 20);
+
+    let second = TileStore::new(
+        StoreConfig {
+            disk_path: dir.0.clone(),
+            ram_budget_bytes: 1 << 20,
+        },
+        TILE,
+    );
+    assert!(second.is_err());
+    assert!(second.err().unwrap().to_string().contains("already used"));
+
+    // The first store is not disturbed, and the folder is free again once it is gone.
+    let changes = first.write_pixel(0, 0, RED).unwrap();
+    first.commit_changes(&changes).unwrap();
+    assert_eq!(first.read_pixel(0, 0).unwrap(), RED);
+    drop(first);
+    assert!(TileStore::new(
+        StoreConfig {
+            disk_path: dir.0.clone(),
+            ram_budget_bytes: 1 << 20,
+        },
+        TILE
+    )
+    .is_ok());
 }
