@@ -233,7 +233,12 @@ fn undo_redo_and_switching_refuse_uncommitted_edits_until_they_are_discarded() {
     let store = dir.store(1 << 20);
     let mut canvas = Canvas::blank();
     stroke_a(&store, &mut canvas);
+    let after_a = canvas.clone();
+    stroke_b(&store, &mut canvas);
+    let after_ab = canvas;
     store.create_branch("master", "other").unwrap();
+    // One step back, so that both undo and redo have somewhere to go.
+    store.undo().unwrap();
 
     // Paint over a pixel of the committed stroke without committing.
     let (x, y) = (2, 2);
@@ -243,16 +248,21 @@ fn undo_redo_and_switching_refuse_uncommitted_edits_until_they_are_discarded() {
 
     let message = store.switch_branch("other").unwrap_err().to_string();
     assert!(message.contains("not committed"), "{message}");
-    assert!(store.undo().is_err());
-    assert!(store.redo().is_err());
+    let message = store.undo().unwrap_err().to_string();
+    assert!(message.contains("not committed"), "{message}");
+    let message = store.redo().unwrap_err().to_string();
+    assert!(message.contains("not committed"), "{message}");
 
     store.discard_pending().unwrap();
     assert_eq!(store.read_pixel(x, y).unwrap(), RED);
-    assert_shows(&store, &canvas, "after discarding");
+    assert_shows(&store, &after_a, "after discarding");
 
+    // Now the same calls work.
+    store.redo().unwrap();
+    assert_shows(&store, &after_ab, "redo after discarding");
+    store.undo().unwrap();
     store.switch_branch("other").unwrap();
     store.switch_branch("master").unwrap();
-    store.undo().unwrap();
 }
 
 #[test]
@@ -272,10 +282,9 @@ fn the_current_branch_cannot_be_deleted() {
     assert_eq!(store.branch_names().unwrap(), ["master"]);
 }
 
-#[test]
-fn purge_keeps_everything_that_undo_redo_and_branches_still_need() {
-    let dir = TestDir::new("purge");
-    let store = dir.store(1 << 20);
+fn purge_keeps_what_is_needed(name: &str, ram_budget_bytes: usize) {
+    let dir = TestDir::new(name);
+    let store = dir.store(ram_budget_bytes);
 
     let mut canvas = Canvas::blank();
     stroke_a(&store, &mut canvas);
@@ -302,4 +311,15 @@ fn purge_keeps_everything_that_undo_redo_and_branches_still_need() {
     store.delete_branch("master-undone").unwrap();
     assert!(store.purge().unwrap() > 0);
     assert_shows(&store, &after_ac, "master after the branch was deleted");
+}
+
+#[test]
+fn purge_keeps_everything_that_undo_redo_and_branches_still_need() {
+    purge_keeps_what_is_needed("purge", 1 << 20);
+}
+
+#[test]
+fn purge_keeps_what_is_needed_with_a_tiny_budget() {
+    // Tiles come back from disk, so a tile that purge wrongly deleted would be noticed.
+    purge_keeps_what_is_needed("purge-tiny", 2 * TILE_BYTES);
 }

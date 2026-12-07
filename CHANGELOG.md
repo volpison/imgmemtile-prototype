@@ -11,7 +11,7 @@ All notable changes are listed here (Keep a Changelog, SemVer).
 - Tests for undo, redo, branches and purge, checked against plain pixel buffers.
 
 ### Changed
-- Undo and redo step along a branch. Editing after an undo keeps the undone work on a new branch (such as `master-undone`) instead of replacing it.
+- Undo and redo step along a branch. Editing after an undo keeps the undone work instead of replacing it: on a new branch (such as `master-undone`), unless another branch already keeps that work, in which case no new branch is made.
 - Undo, redo and switching branches refuse to run while there are uncommitted edits; they can be discarded first.
 - The current branch cannot be deleted.
 - A tile folder can be used by one store at a time (a `.lock` file); a second store gets a plain error.
