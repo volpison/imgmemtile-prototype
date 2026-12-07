@@ -6,7 +6,7 @@ use crate::error::StoreError;
 use crate::tile::TileId;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use crate::store_inner::StoreInner;
 
@@ -104,18 +104,41 @@ impl TileStore {
     }
 
     pub fn create_branch(&self, from: &str, to: &str) -> Result<(), StoreError> {
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|e| StoreError::CacheError(e.to_string()))?;
-        Ok(inner.history.branch(from, to)?)
+        self.lock()?.create_branch(from, to)
     }
 
     pub fn delete_branch(&self, name: &str) -> Result<(), StoreError> {
-        let mut inner = self
-            .inner
+        self.lock()?.delete_branch(name)
+    }
+
+    /// Step the current branch back one commit.
+    pub fn undo(&self) -> Result<(), StoreError> {
+        self.lock()?.undo()
+    }
+
+    /// Step the current branch forward one commit.
+    pub fn redo(&self) -> Result<(), StoreError> {
+        self.lock()?.redo()
+    }
+
+    /// Throw away the edits made since the last commit.
+    pub fn discard_pending(&self) -> Result<(), StoreError> {
+        self.lock()?.discard_pending();
+        Ok(())
+    }
+
+    pub fn current_branch(&self) -> Result<String, StoreError> {
+        Ok(self.lock()?.current_branch_name())
+    }
+
+    /// All branch names, sorted.
+    pub fn branch_names(&self) -> Result<Vec<String>, StoreError> {
+        Ok(self.lock()?.branch_names())
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, StoreInner>, StoreError> {
+        self.inner
             .lock()
-            .map_err(|e| StoreError::CacheError(e.to_string()))?;
-        Ok(inner.history.delete_branch(name)?)
+            .map_err(|e| StoreError::CacheError(e.to_string()))
     }
 }

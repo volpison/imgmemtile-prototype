@@ -189,12 +189,7 @@ impl StoreInner {
             self.persist_tile(tile_id, &tile_bytes)?;
         }
 
-        let head = self
-            .history
-            .head(&self.current_branch)
-            .ok_or(StoreError::BranchNotFound(self.current_branch.clone()))?;
-
-        let new_node = self.history.commit(head, changes);
+        let new_node = self.history.commit(&self.current_branch, changes)?;
 
         for (&pos, &id) in changes {
             self.tile_table.insert(pos, id);
@@ -207,8 +202,6 @@ impl StoreInner {
 
         // Committed tiles are on disk, so the RAM budget applies to them again.
         self.cache.shrink_to_budget();
-
-        self.history.switch(&self.current_branch, new_node)?;
 
         Ok(new_node)
     }
@@ -252,7 +245,8 @@ impl StoreInner {
         let mut referenced = std::collections::HashSet::new();
 
         for branch in self.history.branches.values() {
-            let mut idx = branch.node;
+            // From the tip, so tiles that redo can still reach are kept too.
+            let mut idx = branch.tip;
             loop {
                 let node = self
                     .history
@@ -316,11 +310,65 @@ impl StoreInner {
         self.cache.map.len()
     }
 
+    fn ensure_no_pending(&self) -> Result<(), StoreError> {
+        if self.pending.is_empty() {
+            Ok(())
+        } else {
+            Err(StoreError::UncommittedEdits)
+        }
+    }
+
+    /// Throw away the edits made since the last commit.
+    pub fn discard_pending(&mut self) {
+        for (_, id) in self.pending.drain() {
+            self.cache.discard(&id);
+        }
+    }
+
     pub fn switch_branch(&mut self, name: &str) -> Result<(), StoreError> {
+        self.ensure_no_pending()?;
         if self.history.head(name).is_none() {
             return Err(StoreError::BranchNotFound(name.to_string()));
         }
         self.current_branch = name.to_string();
         Ok(())
+    }
+
+    /// Step the current branch back one commit.
+    pub fn undo(&mut self) -> Result<(), StoreError> {
+        self.ensure_no_pending()?;
+        self.history.undo(&self.current_branch)?;
+        Ok(())
+    }
+
+    /// Step the current branch forward one commit.
+    pub fn redo(&mut self) -> Result<(), StoreError> {
+        self.ensure_no_pending()?;
+        self.history.redo(&self.current_branch)?;
+        Ok(())
+    }
+
+    pub fn current_branch_name(&self) -> String {
+        self.current_branch.clone()
+    }
+
+    /// All branch names, sorted.
+    pub fn branch_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.history.branches.keys().cloned().collect();
+        names.sort();
+        names
+    }
+
+    pub fn create_branch(&mut self, from: &str, to: &str) -> Result<(), StoreError> {
+        Ok(self.history.branch(from, to)?)
+    }
+
+    pub fn delete_branch(&mut self, name: &str) -> Result<(), StoreError> {
+        if name == self.current_branch {
+            return Err(StoreError::HistoryError(format!(
+                "cannot delete '{name}' while it is the current branch; switch to another branch first"
+            )));
+        }
+        Ok(self.history.delete_branch(name)?)
     }
 }

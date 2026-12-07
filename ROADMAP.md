@@ -38,9 +38,9 @@ Finish and test each step before starting the next.
 - Check: compare with a plain full-size buffer on a small image (done: `tests/pixel_buffer.rs`)
 
 ### 2. History tree
-- [ ] A test "stroke": fill a circle along a line (not a real brush)
-- [ ] Commit, undo, redo
-- [ ] Undo then edit creates a sibling branch; switch between branches
+- [x] A test "stroke": fill a circle along a line (not a real brush)
+- [x] Commit, undo, redo
+- [x] Undo then edit creates a sibling branch; switch between branches
 - Check: each branch gives the same pixels after switching back and forth
 
 ### 3. Disk and budget
