@@ -33,9 +33,9 @@ Finish and test each step before starting the next.
 - [ ] `cargo fmt --check`, `cargo clippy`, `cargo test` in CI (Windows and Linux)
 
 ### 1. Tiles in RAM
-- [ ] Tile, tile ID and tile table; absent tiles count as blank
-- [ ] Read and write pixels across tile edges
-- Check: compare with a plain full-size buffer on a small image
+- [x] Tile, tile ID and tile table; absent tiles count as blank
+- [x] Read and write pixels across tile edges
+- Check: compare with a plain full-size buffer on a small image (done: `tests/pixel_buffer.rs`)
 
 ### 2. History tree
 - [ ] A test "stroke": fill a circle along a line (not a real brush)

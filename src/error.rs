@@ -12,6 +12,7 @@ pub enum StoreError {
     CorruptTile(String),
     CacheError(String),
     HistoryError(String),
+    FolderInUse(String),
 }
 
 impl fmt::Display for StoreError {
@@ -24,6 +25,12 @@ impl fmt::Display for StoreError {
             StoreError::CorruptTile(id) => write!(f, "Corrupt tile: {}", id),
             StoreError::CacheError(msg) => write!(f, "Cache error: {}", msg),
             StoreError::HistoryError(msg) => write!(f, "History error: {}", msg),
+            StoreError::FolderInUse(path) => write!(
+                f,
+                "The folder {} is already used by another tile store. Close the other one, \
+                 or choose another folder. If the program crashed, delete the file .lock in that folder.",
+                path
+            ),
         }
     }
 }

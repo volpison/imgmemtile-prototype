@@ -4,7 +4,8 @@
 use std::fmt;
 // No imports needed — we only use crc32fast
 
-/// A tile identifier: 32-byte SHA-256 digest stored as 16 hex chars.
+/// A tile identifier: 16 bytes, shown as 32 hex characters. The store hands them out from a
+/// counter, so two tiles never share one. All zeros means "no tile yet" and is never used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TileId(pub [u8; 16]);
 

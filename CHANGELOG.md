@@ -7,3 +7,15 @@ All notable changes are listed here (Keep a Changelog, SemVer).
 ### Added
 - Early tile, history and disk store code.
 - Project guidelines, documentation and automated checks.
+- A test that compares the store with a plain pixel buffer, with a large and a tiny RAM budget.
+
+### Changed
+- A tile folder can be used by one store at a time (a `.lock` file); a second store gets a plain error.
+
+### Fixed
+- New tiles all shared one ID, so edits in different tiles overwrote each other.
+- Several edits in one tile before a commit lost all but the last.
+- An older tile could win over a newer one when reading.
+- Edited tiles that were not saved yet could be dropped from RAM.
+- A tile put in the cache twice was counted twice.
+- After a commit the RAM budget applies again at once, and many pending tiles no longer slow every new edit.
