@@ -329,7 +329,29 @@ impl Manifest {
         let manifest: Manifest = serde_json::from_value(value)
             .map_err(|e| damaged(format!("unexpected content: {e}")))?;
         manifest.validate()?;
+        // Unknown fields are written back, so they must survive that unchanged. Refuse a file
+        // that would be changed by saving it, rather than damage it.
+        if let Some((field, _)) = manifest
+            .extra
+            .iter()
+            .find(|(_, value)| holds_an_inexact_number(value))
+        {
+            return Err(StoreError::ManifestNumber(field.clone()));
+        }
         Ok(manifest)
+    }
+}
+
+/// Does this value hold a number that was read as a rounded floating-point number? Integers
+/// beyond 64 bits end up like that, and saving them would change them.
+fn holds_an_inexact_number(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Number(n) => {
+            n.is_f64() && n.as_f64().is_some_and(|x| x.abs() >= 2f64.powi(63))
+        }
+        serde_json::Value::Array(items) => items.iter().any(holds_an_inexact_number),
+        serde_json::Value::Object(fields) => fields.values().any(holds_an_inexact_number),
+        _ => false,
     }
 }
 
@@ -638,6 +660,24 @@ mod tests {
         assert!(written.contains("18446744073709551615"), "{written}");
         assert!(written.contains("-9223372036854775808"), "{written}");
         assert!(written.contains("0.5"), "{written}");
+    }
+
+    #[test]
+    fn json_unknown_numbers_beyond_64_bits_are_refused_not_rounded() {
+        for number in [
+            "18446744073709551617",
+            "-9223372036854775809",
+            "[1, {\"deep\": 18446744073709551617}]",
+        ] {
+            let text = valid().to_json().unwrap().replacen(
+                "{\n",
+                &format!("{{\n  \"future_id\": {number},\n"),
+                1,
+            );
+            let error = Manifest::from_json(&text).unwrap_err();
+            assert!(matches!(error, StoreError::ManifestNumber(_)), "{number}");
+            assert!(error.to_string().contains("future_id"), "{error}");
+        }
     }
 
     #[test]

@@ -20,6 +20,8 @@ pub enum StoreError {
     ManifestTooNew,
     /// The file is not a history file of this program.
     ManifestForeign,
+    /// A number the file holds cannot be kept exactly, so the file is not opened.
+    ManifestNumber(String),
 }
 
 impl fmt::Display for StoreError {
@@ -54,6 +56,12 @@ impl fmt::Display for StoreError {
             StoreError::ManifestTooNew => write!(
                 f,
                 "This file was saved by a newer version of the program. Update the program to open it."
+            ),
+            StoreError::ManifestNumber(field) => write!(
+                f,
+                "The history file has a number in \"{}\" that is too large to keep exactly, so it was not opened. \
+                 Open it with a newer version of the program.",
+                field
             ),
             StoreError::ManifestForeign => write!(
                 f,
