@@ -269,6 +269,21 @@ impl StoreInner {
             }
         }
 
+        // Tiles that are no longer reachable must not linger in RAM either: a stale copy would
+        // hide the fact that the file is gone. Edits that are not committed yet stay.
+        let pending_ids: std::collections::HashSet<TileId> =
+            self.pending.values().copied().collect();
+        let unreachable: Vec<TileId> = self
+            .cache
+            .map
+            .keys()
+            .filter(|id| !referenced.contains(*id) && !pending_ids.contains(*id))
+            .copied()
+            .collect();
+        for id in &unreachable {
+            self.cache.discard(id);
+        }
+
         let mut deleted = 0;
         if self.disk_path.exists() {
             for entry in fs::read_dir(&self.disk_path)? {
