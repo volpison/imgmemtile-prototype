@@ -17,3 +17,4 @@ CI runs the Rust checks on Windows and Linux. Clippy warnings are shown but do n
 - `tests/history_tree.rs`: undo, redo and branches. Each branch is compared with a plain buffer after switching back and forth, also with a tiny budget. Also covers uncommitted edits, deleting branches and purge.
 - `tests/disk_and_budget.rs`: the same pixels under any RAM budget, a failed write (a folder blocks the tile file), and missing or damaged tile files (flipped pixel or checksum, cut off, empty, bad header, wrong ID).
 - `tests/purge.rs`: deleting a branch and purging removes exactly the tile files only that branch used (also with a tiny RAM budget); other files, temporary files and uncommitted edits are handled correctly.
+- `src/manifest.rs` (unit tests): the history round trip, the checks that refuse nonsense, and reading and writing real JSON (tests whose names start with `json_`).
