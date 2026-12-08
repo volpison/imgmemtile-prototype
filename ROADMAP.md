@@ -51,7 +51,7 @@ Finish and test each step before starting the next.
 - Check: a damaged or missing tile file is reported, never used silently
 
 ### 4. Purge
-- [ ] Delete a branch, then remove only unreachable tiles
+- [x] Delete a branch, then remove only unreachable tiles
 - Check: all remaining branches are still pixel-identical
 
 ### 5. Save and reopen
