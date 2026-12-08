@@ -55,12 +55,12 @@ Only nodes that some branch can reach are saved, and they are renumbered. So del
 1. Anything that is not JSON, or has another `file_type`, is refused before anything else is looked at.
 2. A file with a `min_reader_version` above this program's is refused with "saved by a newer version", even if its other fields look strange.
 3. The file is then checked as a whole: sizes, parent order, branch positions, duplicate names, tile IDs, and `next_tile_id`. A file that fails is refused whole, never half used.
-4. Unknown fields at the top level are kept and written back. Unknown fields inside a branch, a node or a change are refused, because this version has nowhere to keep them. So a future version that adds such a field must raise `min_reader_version`.
+4. Unknown fields at the top level are kept and written back. Their numbers are kept exactly if they fit in a 64-bit integer; a larger integer is rounded, because it is read as a floating-point number. Unknown fields inside a branch, a node or a change are refused, because this version has nowhere to keep them. So a future version that adds such a field must raise `min_reader_version`.
 5. Branch names can hold any characters; JSON escaping takes care of them.
 
 ### Writing
 
-The file is written to `.tmp_manifest.json` and then renamed over the old one, so a crash leaves the old file or the new one. The temporary file is removed if anything fails.
+The file is written to `.tmp_manifest.json`, flushed to disk (`sync_all`), and then renamed over the old one, so a crash leaves the old file or the new one. The folder itself is not synced after the rename, so a power cut right after saving can still bring back the old file. The temporary file is removed if anything fails.
 
 ### Version history
 

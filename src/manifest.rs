@@ -13,6 +13,7 @@ use crate::tile::TileId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 /// Says what kind of file this is.
@@ -342,7 +343,14 @@ pub fn save_manifest(manifest: &Manifest, path: &Path) -> Result<(), StoreError>
         .unwrap_or_default();
     let temp = path.with_file_name(format!(".tmp_{name}"));
 
-    let written = fs::write(&temp, text).and_then(|_| fs::rename(&temp, path));
+    // The data is flushed to disk before the rename, so a power cut cannot leave the new name
+    // pointing at an empty or cut-off file.
+    let written = fs::File::create(&temp)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|_| fs::rename(&temp, path));
     if let Err(e) = written {
         let _ = fs::remove_file(&temp);
         return Err(StoreError::IoError(e));
@@ -612,6 +620,24 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn json_unknown_numbers_that_fit_in_64_bits_are_written_back_exactly() {
+        let text = valid().to_json().unwrap().replacen(
+            "{\n",
+            "{\n  \"big\": 18446744073709551615,\n  \"low\": -9223372036854775808,\n  \"half\": 0.5,\n",
+            1,
+        );
+
+        let loaded = Manifest::from_json(&text).unwrap();
+        let again = Manifest::from_json(&loaded.to_json().unwrap()).unwrap();
+
+        assert_eq!(again.extra, loaded.extra);
+        let written = loaded.to_json().unwrap();
+        assert!(written.contains("18446744073709551615"), "{written}");
+        assert!(written.contains("-9223372036854775808"), "{written}");
+        assert!(written.contains("0.5"), "{written}");
     }
 
     #[test]

@@ -5,7 +5,7 @@ All notable changes are listed here (Keep a Changelog, SemVer).
 ## [Unreleased]
 
 ### Added
-- The history file format (`manifest.rs`): saves branches with their position and newest node, checks a file before using it, refuses files of another kind or from a newer version, and keeps unknown top-level fields. It is not used by the store yet.
+- The history file format (`manifest.rs`): saves branches with their position and newest node, checks a file before using it, refuses files of another kind and files whose minimum reader version is higher than this program's, and keeps unknown top-level fields. It is not used by the store yet.
 - Early tile, history and disk store code.
 - Project guidelines, documentation and automated checks.
 - A test that compares the store with a plain pixel buffer, with a large and a tiny RAM budget.
@@ -14,6 +14,7 @@ All notable changes are listed here (Keep a Changelog, SemVer).
 - Tests for the RAM budget (same pixels with a small, a 64 MiB and no budget), failed writes, and missing or damaged tile files.
 
 ### Changed
+- A branch cannot be created with an empty name.
 - Purge also drops the tiles it removes from RAM, so a stale copy cannot hide that the file is gone. Edits that are not committed yet are not touched.
 - A missing or damaged tile file now gives a plain error that names the tile and says what to do. A damaged file is never used, and never kept in RAM.
 - A failed write of a tile leaves no half-written file behind. The edit stays in RAM and the commit can be tried again.
