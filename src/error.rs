@@ -14,6 +14,14 @@ pub enum StoreError {
     HistoryError(String),
     FolderInUse(String),
     UncommittedEdits,
+    /// The history file cannot be read or does not make sense.
+    ManifestDamaged(String),
+    /// The history file is from a newer version of the program.
+    ManifestTooNew,
+    /// The file is not a history file of this program.
+    ManifestForeign,
+    /// A number the file holds cannot be kept exactly, so the file is not opened.
+    ManifestNumber(String),
 }
 
 impl fmt::Display for StoreError {
@@ -39,6 +47,25 @@ impl fmt::Display for StoreError {
             StoreError::UncommittedEdits => write!(
                 f,
                 "There are edits that are not committed yet. Commit them or discard them first."
+            ),
+            StoreError::ManifestDamaged(what) => write!(
+                f,
+                "The history file is damaged and was not used ({}). Restore it from a backup.",
+                what
+            ),
+            StoreError::ManifestTooNew => write!(
+                f,
+                "This file was saved by a newer version of the program. Update the program to open it."
+            ),
+            StoreError::ManifestNumber(field) => write!(
+                f,
+                "The history file has a number in \"{}\" that this version cannot keep exactly (only whole numbers up to 64 bits are kept), so it was not opened. \
+                 Open it with a newer version of the program.",
+                field
+            ),
+            StoreError::ManifestForeign => write!(
+                f,
+                "This is not a history file of this program, so it was not opened."
             ),
             StoreError::FolderInUse(path) => write!(
                 f,

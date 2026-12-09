@@ -158,6 +158,9 @@ impl HistoryTree {
             .head(from_branch)
             .ok_or_else(|| format!("source branch '{}' not found", from_branch))?;
 
+        if to_branch.is_empty() {
+            return Err("a branch needs a name".to_string());
+        }
         if self.branches.contains_key(to_branch) {
             return Err(format!("target branch '{}' already exists", to_branch));
         }
@@ -331,6 +334,14 @@ mod tests {
         assert_eq!(tree.head("feature"), Some(a));
         assert_eq!(tree.tip("feature"), Some(a));
         assert!(tree.branch("master", "feature").is_err());
+    }
+
+    #[test]
+    fn a_branch_needs_a_name() {
+        let mut tree = HistoryTree::new();
+        tree.init_master();
+        assert!(tree.branch("master", "").is_err());
+        assert_eq!(names(&tree), ["master"]);
     }
 
     #[test]
