@@ -5,7 +5,7 @@ All notable changes are listed here (Keep a Changelog, SemVer).
 ## [Unreleased]
 
 ### Added
-- The history file format (`manifest.rs`): saves branches with their position and newest node, checks a file before using it, refuses files of another kind and files whose minimum reader version is higher than this program's, and keeps unknown top-level fields (a file with an unknown number too large to keep exactly is refused rather than changed). It is not used by the store yet.
+- The history file format (`manifest.rs`): saves branches with their position and newest node, checks a file before using it, refuses files of another kind and files whose minimum reader version is higher than this program's, and keeps unknown top-level fields (a file whose unknown fields hold a number that could not be kept exactly, such as a fraction or an integer beyond 64 bits, is refused rather than changed). It is not used by the store yet.
 - Early tile, history and disk store code.
 - Project guidelines, documentation and automated checks.
 - A test that compares the store with a plain pixel buffer, with a large and a tiny RAM budget.

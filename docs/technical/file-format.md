@@ -55,7 +55,7 @@ Only nodes that some branch can reach are saved, and they are renumbered. So del
 1. Anything that is not JSON, or has another `file_type`, is refused before anything else is looked at.
 2. A file with a `min_reader_version` above this program's is refused with "saved by a newer version", even if its other fields look strange.
 3. The file is then checked as a whole: sizes, parent order, branch positions, duplicate names, tile IDs, and `next_tile_id`. A file that fails is refused whole, never half used.
-4. Unknown fields at the top level are kept and written back. Numbers inside them are kept exactly if they fit in a 64-bit integer. A bigger number would be rounded when saved, so such a file is refused with a plain message instead of being changed (this also catches floating-point numbers of 2^63 or more). Unknown fields inside a branch, a node or a change are refused, because this version has nowhere to keep them. So a future version that adds such a field must raise `min_reader_version`.
+4. Unknown fields at the top level are kept and written back. Inside them, only whole numbers that fit in 64 bits are kept exactly. A fraction, an exponent or a bigger integer could come out different when saved, so such a file is refused with a plain message instead of being changed. Unknown fields inside a branch, a node or a change are refused, because this version has nowhere to keep them. So a future version that adds such a field must raise `min_reader_version`.
 5. Branch names can hold any characters; JSON escaping takes care of them.
 
 ### Writing

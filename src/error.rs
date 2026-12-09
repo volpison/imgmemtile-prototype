@@ -59,7 +59,7 @@ impl fmt::Display for StoreError {
             ),
             StoreError::ManifestNumber(field) => write!(
                 f,
-                "The history file has a number in \"{}\" that is too large to keep exactly, so it was not opened. \
+                "The history file has a number in \"{}\" that this version cannot keep exactly (only whole numbers up to 64 bits are kept), so it was not opened. \
                  Open it with a newer version of the program.",
                 field
             ),

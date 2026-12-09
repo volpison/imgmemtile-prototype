@@ -334,7 +334,7 @@ impl Manifest {
         if let Some((field, _)) = manifest
             .extra
             .iter()
-            .find(|(_, value)| holds_an_inexact_number(value))
+            .find(|(_, value)| holds_a_float(value))
         {
             return Err(StoreError::ManifestNumber(field.clone()));
         }
@@ -342,15 +342,14 @@ impl Manifest {
     }
 }
 
-/// Does this value hold a number that was read as a rounded floating-point number? Integers
-/// beyond 64 bits end up like that, and saving them would change them.
-fn holds_an_inexact_number(value: &serde_json::Value) -> bool {
+/// Does this value hold a number that was read as a floating-point number? Only whole numbers
+/// that fit in 64 bits are kept exactly; a float (a fraction, an exponent, or an integer beyond
+/// 64 bits) may come out different when it is written back.
+fn holds_a_float(value: &serde_json::Value) -> bool {
     match value {
-        serde_json::Value::Number(n) => {
-            n.is_f64() && n.as_f64().is_some_and(|x| x.abs() >= 2f64.powi(63))
-        }
-        serde_json::Value::Array(items) => items.iter().any(holds_an_inexact_number),
-        serde_json::Value::Object(fields) => fields.values().any(holds_an_inexact_number),
+        serde_json::Value::Number(n) => n.is_f64(),
+        serde_json::Value::Array(items) => items.iter().any(holds_a_float),
+        serde_json::Value::Object(fields) => fields.values().any(holds_a_float),
         _ => false,
     }
 }
@@ -645,10 +644,10 @@ mod tests {
     }
 
     #[test]
-    fn json_unknown_numbers_that_fit_in_64_bits_are_written_back_exactly() {
+    fn json_unknown_whole_numbers_that_fit_in_64_bits_are_written_back_exactly() {
         let text = valid().to_json().unwrap().replacen(
             "{\n",
-            "{\n  \"big\": 18446744073709551615,\n  \"low\": -9223372036854775808,\n  \"half\": 0.5,\n",
+            "{\n  \"big\": 18446744073709551615,\n  \"low\": -9223372036854775808,\n  \"list\": [1, true, null, \"text\"],\n",
             1,
         );
 
@@ -659,14 +658,16 @@ mod tests {
         let written = loaded.to_json().unwrap();
         assert!(written.contains("18446744073709551615"), "{written}");
         assert!(written.contains("-9223372036854775808"), "{written}");
-        assert!(written.contains("0.5"), "{written}");
     }
 
     #[test]
-    fn json_unknown_numbers_beyond_64_bits_are_refused_not_rounded() {
+    fn json_unknown_floating_point_numbers_are_refused_not_rounded() {
         for number in [
             "18446744073709551617",
             "-9223372036854775809",
+            "0.5",
+            "0.1234567890123456789",
+            "1e3",
             "[1, {\"deep\": 18446744073709551617}]",
         ] {
             let text = valid().to_json().unwrap().replacen(
