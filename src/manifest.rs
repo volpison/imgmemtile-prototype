@@ -71,7 +71,7 @@ fn damaged(what: impl Into<String>) -> StoreError {
     StoreError::ManifestDamaged(what.into())
 }
 
-fn parse_tile_id(hex: &str) -> Result<TileId, StoreError> {
+pub(crate) fn parse_tile_id(hex: &str) -> Result<TileId, StoreError> {
     if hex.len() != 32 || !hex.is_ascii() {
         return Err(damaged(format!(
             "tile ID \"{hex}\" is not 32 hex characters"
@@ -86,7 +86,7 @@ fn parse_tile_id(hex: &str) -> Result<TileId, StoreError> {
 }
 
 /// The counter inside a tile ID (the first 8 bytes, little-endian).
-fn counter_of(id: &TileId) -> u64 {
+pub(crate) fn counter_of(id: &TileId) -> u64 {
     let mut first = [0u8; 8];
     first.copy_from_slice(&id.0[..8]);
     u64::from_le_bytes(first)

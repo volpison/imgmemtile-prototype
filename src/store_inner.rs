@@ -3,16 +3,20 @@
 
 use crate::error::StoreError;
 use crate::history::HistoryTree;
+use crate::manifest::{counter_of, load_manifest, parse_tile_id, save_manifest, Manifest};
 use crate::store::StoreConfig;
 use crate::store_cache::TileCache;
 use crate::tile::{Tile, TileId};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Created in the tile folder while a store uses it, removed when the store is dropped.
 const LOCK_FILE: &str = ".lock";
+
+/// The saved history, in the tile folder (see docs/technical/file-format.md).
+const MANIFEST_FILE: &str = "manifest.json";
 
 /// Internal state — behind a Mutex in TileStore.
 pub struct StoreInner {
@@ -26,6 +30,8 @@ pub struct StoreInner {
     pending: HashMap<(u32, u32), TileId>,
     /// The next tile ID to hand out. Counting up keeps every ID unique.
     next_tile_id: u64,
+    /// Fields of the history file that this version does not know, written back on save.
+    manifest_extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl Drop for StoreInner {
@@ -46,20 +52,16 @@ impl StoreInner {
         let disk_path = config.disk_path;
         let ram_budget = config.ram_budget_bytes;
 
-        fs::create_dir_all(&disk_path)?;
-
-        // One live store per folder: tile IDs are only unique within one store.
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(disk_path.join(LOCK_FILE))
-        {
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                return Err(StoreError::FolderInUse(disk_path.display().to_string()));
-            }
-            Err(e) => return Err(e.into()),
+        // A folder with a saved image must be opened, not started over: the first save would
+        // replace the saved history.
+        if disk_path.join(MANIFEST_FILE).exists() {
+            return Err(StoreError::FolderHoldsAnImage(
+                disk_path.display().to_string(),
+            ));
         }
+
+        fs::create_dir_all(&disk_path)?;
+        Self::take_lock(&disk_path)?;
 
         let mut history = HistoryTree::new();
         history.init_master();
@@ -74,7 +76,80 @@ impl StoreInner {
             pending: HashMap::new(),
             // 0 is left alone: it is the ID of "no tile yet".
             next_tile_id: 1,
+            manifest_extra: BTreeMap::new(),
         })
+    }
+
+    /// One live store per folder: tile IDs are only unique within one store.
+    fn take_lock(disk_path: &Path) -> Result<(), StoreError> {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(disk_path.join(LOCK_FILE))
+        {
+            Ok(_) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                Err(StoreError::FolderInUse(disk_path.display().to_string()))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Open a saved image. The tile size comes from the history file. Tile files are only read
+    /// when a pixel needs them, so a missing or damaged tile shows up then, with its own message.
+    pub fn open(config: StoreConfig) -> Result<Self, StoreError> {
+        let disk_path = config.disk_path;
+        let manifest_path = disk_path.join(MANIFEST_FILE);
+        if !manifest_path.is_file() {
+            return Err(StoreError::NothingToOpen(disk_path.display().to_string()));
+        }
+        Self::take_lock(&disk_path)?;
+
+        let loaded = (|| {
+            let manifest = load_manifest(&manifest_path)?;
+            let history = manifest.to_history()?;
+            // Tile files written after the last save (for example before a crash) are not in
+            // the history file. Their IDs must still never be handed out again.
+            let after_files = highest_tile_counter(&disk_path)?.saturating_add(1);
+            Ok::<_, StoreError>((manifest, history, after_files))
+        })();
+
+        match loaded {
+            Ok((manifest, history, after_files)) => Ok(Self {
+                disk_path,
+                tile_table: HashMap::new(),
+                cache: TileCache::new(config.ram_budget_bytes),
+                history,
+                current_branch: manifest.current_branch,
+                tile_size: manifest.tile_size,
+                pending: HashMap::new(),
+                next_tile_id: manifest.next_tile_id.max(after_files),
+                manifest_extra: manifest.extra,
+            }),
+            Err(e) => {
+                // Nothing was opened, so the folder is free again.
+                let _ = fs::remove_file(disk_path.join(LOCK_FILE));
+                Err(e)
+            }
+        }
+    }
+
+    fn write_manifest(&self) -> Result<(), StoreError> {
+        let manifest = Manifest::capture(
+            &self.history,
+            &self.current_branch,
+            self.tile_size,
+            self.next_tile_id,
+            self.manifest_extra.clone(),
+        );
+        save_manifest(&manifest, &self.disk_path.join(MANIFEST_FILE))
+    }
+
+    /// Save the history, so the image can be opened again. Edits that are not committed yet
+    /// are not part of it, so they must be committed or discarded first.
+    pub fn save(&self) -> Result<(), StoreError> {
+        self.ensure_no_pending()?;
+        self.write_manifest()
     }
 
     fn tile_pos(&self, img_x: u32, img_y: u32) -> (u32, u32) {
@@ -249,6 +324,12 @@ impl StoreInner {
     }
 
     pub fn purge(&mut self) -> Result<usize, StoreError> {
+        // If there is a saved history, bring it up to date first. Otherwise it could still name
+        // tiles that are deleted below, and a crash would leave an image that cannot be opened.
+        if self.disk_path.join(MANIFEST_FILE).is_file() {
+            self.write_manifest()?;
+        }
+
         let mut referenced = std::collections::HashSet::new();
 
         for branch in self.history.branches.values() {
@@ -393,4 +474,18 @@ impl StoreInner {
         }
         Ok(self.history.delete_branch(name)?)
     }
+}
+
+/// The highest tile counter among the tile files in the folder (0 if there are none).
+fn highest_tile_counter(disk_path: &Path) -> Result<u64, StoreError> {
+    let mut highest = 0;
+    for entry in fs::read_dir(disk_path)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if let Some(stem) = name.strip_suffix(".bin") {
+            if let Ok(id) = parse_tile_id(stem) {
+                highest = highest.max(counter_of(&id));
+            }
+        }
+    }
+    Ok(highest)
 }

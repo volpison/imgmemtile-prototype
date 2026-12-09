@@ -39,6 +39,19 @@ impl TileStore {
         })
     }
 
+    /// Open an image that was saved with `save`. The tile size comes from the saved history.
+    pub fn open(config: StoreConfig) -> Result<Self, StoreError> {
+        let inner = StoreInner::open(config)?;
+        Ok(Self {
+            inner: Mutex::new(inner),
+        })
+    }
+
+    /// Save the history so the image can be opened again. Commit or discard edits first.
+    pub fn save(&self) -> Result<(), StoreError> {
+        self.lock()?.save()
+    }
+
     pub fn read_pixel(&self, img_x: u32, img_y: u32) -> Result<[u8; 4], StoreError> {
         let mut inner = self
             .inner

@@ -22,6 +22,10 @@ pub enum StoreError {
     ManifestForeign,
     /// A number the file holds cannot be kept exactly, so the file is not opened.
     ManifestNumber(String),
+    /// The folder has no saved image to open.
+    NothingToOpen(String),
+    /// The folder already holds a saved image, so a new one cannot be started in it.
+    FolderHoldsAnImage(String),
 }
 
 impl fmt::Display for StoreError {
@@ -62,6 +66,18 @@ impl fmt::Display for StoreError {
                 "The history file has a number in \"{}\" that this version cannot keep exactly (only whole numbers up to 64 bits are kept), so it was not opened. \
                  Open it with a newer version of the program.",
                 field
+            ),
+            StoreError::NothingToOpen(path) => write!(
+                f,
+                "There is no saved image in the folder {}. Choose the folder of a saved image, \
+                 or start a new one.",
+                path
+            ),
+            StoreError::FolderHoldsAnImage(path) => write!(
+                f,
+                "The folder {} already holds a saved image. Open it, or choose an empty folder \
+                 for a new image.",
+                path
             ),
             StoreError::ManifestForeign => write!(
                 f,

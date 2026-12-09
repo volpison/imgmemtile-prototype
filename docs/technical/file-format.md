@@ -16,7 +16,7 @@ When a tile is read, the ID, the size (checked against the length of the pixels)
 
 ## The history file (`manifest.json`)
 
-Written by `manifest.rs`; the store does not use it yet (roadmap step 5, second part). It will sit in the tile folder next to the tile files. It is JSON, so a person can read it.
+Written by `manifest.rs` when the store saves, and read when it opens an image. It sits in the tile folder next to the tile files. It is JSON, so a person can read it.
 
 ```json
 {
@@ -67,4 +67,12 @@ The file is written to `.tmp_manifest.json`, flushed to disk (`sync_all`), and t
 | `schema_version` | Change |
 |---|---|
 | 1 | First version. |
+
+### Saving and opening an image
+
+- `save` writes the history file. It needs every edit to be committed or discarded first, because edits that are not committed are not part of the history.
+- `open` reads the history file, takes the folder lock and builds the same branches, cursors and tips. The tile size comes from the file. Tile files are read only when a pixel needs them, so a missing or damaged tile shows up then, with its own message.
+- A folder with a history file cannot be started over with `new`; it must be opened.
+- `purge` first rewrites the history file, if there is one, and only then deletes tile files. So the file never names a tile that was deleted, even after a crash.
+- Tile files are written when a commit happens, but the history file only when the image is saved. After a crash the last saved history is what opens; tiles of later commits stay as unused files. When opening, the next tile ID is set above every tile file in the folder, so those files are never overwritten. Purge removes them.
 
