@@ -52,16 +52,18 @@ impl StoreInner {
         let disk_path = config.disk_path;
         let ram_budget = config.ram_budget_bytes;
 
+        fs::create_dir_all(&disk_path)?;
+        Self::take_lock(&disk_path)?;
+
         // A folder with a saved image must be opened, not started over: the first save would
-        // replace the saved history.
+        // replace the saved history. This is checked while holding the lock, because another
+        // store may have saved and closed just before.
         if disk_path.join(MANIFEST_FILE).exists() {
+            let _ = fs::remove_file(disk_path.join(LOCK_FILE));
             return Err(StoreError::FolderHoldsAnImage(
                 disk_path.display().to_string(),
             ));
         }
-
-        fs::create_dir_all(&disk_path)?;
-        Self::take_lock(&disk_path)?;
 
         let mut history = HistoryTree::new();
         history.init_master();
@@ -110,7 +112,9 @@ impl StoreInner {
             let history = manifest.to_history()?;
             // Tile files written after the last save (for example before a crash) are not in
             // the history file. Their IDs must still never be handed out again.
-            let after_files = highest_tile_counter(&disk_path)?.saturating_add(1);
+            let after_files = highest_tile_counter(&disk_path)?
+                .checked_add(1)
+                .ok_or(StoreError::TileIdsExhausted)?;
             Ok::<_, StoreError>((manifest, history, after_files))
         })();
 
@@ -193,11 +197,16 @@ impl StoreInner {
         self.committed_tile_id(pos)
     }
 
-    fn new_tile_id(&mut self) -> TileId {
+    fn new_tile_id(&mut self) -> Result<TileId, StoreError> {
+        // Work out the next counter first, so a failure changes nothing.
+        let following = self
+            .next_tile_id
+            .checked_add(1)
+            .ok_or(StoreError::TileIdsExhausted)?;
         let mut bytes = [0u8; 16];
         bytes[..8].copy_from_slice(&self.next_tile_id.to_le_bytes());
-        self.next_tile_id += 1;
-        TileId(bytes)
+        self.next_tile_id = following;
+        Ok(TileId(bytes))
     }
 
     pub fn read_pixel(&mut self, img_x: u32, img_y: u32) -> Result<[u8; 4], StoreError> {
@@ -233,7 +242,7 @@ impl StoreInner {
                 id
             }
             None => {
-                let new_id = self.new_tile_id();
+                let new_id = self.new_tile_id()?;
                 let mut tile = match self.committed_tile_id(pos)? {
                     Some(old_id) => self.load_tile(&old_id)?,
                     None => Tile::new(new_id, pos.0, pos.1, self.tile_size, self.tile_size),
@@ -296,6 +305,14 @@ impl StoreInner {
 
         let tile = Tile::from_bytes(&data, id)
             .map_err(|msg| StoreError::CorruptTile(format!("{} ({})", id, msg)))?;
+        // A tile of another size would make pixel reads go outside it. The history file can
+        // be edited or mixed up with another image's tiles, so check before using the tile.
+        if tile.width != self.tile_size || tile.height != self.tile_size {
+            return Err(StoreError::CorruptTile(format!(
+                "{} (it is {} x {} pixels, but this image uses {} x {})",
+                id, tile.width, tile.height, self.tile_size, self.tile_size
+            )));
+        }
 
         self.cache.insert(tile.clone());
 

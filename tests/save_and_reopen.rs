@@ -445,3 +445,49 @@ fn a_missing_tile_file_is_found_when_it_is_needed() {
     }
     assert!(failures > 0, "a lost tile must not be silently replaced");
 }
+
+#[test]
+fn a_tile_counter_with_no_successor_is_an_error_not_a_wrap_around() {
+    let dir = TestDir::new("counter-exhausted");
+    {
+        let store = dir.store(1 << 20);
+        store.save().unwrap();
+    }
+    let text = std::fs::read_to_string(dir.manifest()).unwrap();
+    assert!(text.contains("\"next_tile_id\": 1,"), "{text}");
+    let text = text.replace(
+        "\"next_tile_id\": 1,",
+        "\"next_tile_id\": 18446744073709551615,",
+    );
+    std::fs::write(dir.manifest(), text).unwrap();
+
+    let store = dir.open(1 << 20);
+    let error = store.write_pixel(1, 1, RED).unwrap_err().to_string();
+    assert!(error.contains("used up"), "{error}");
+    // Nothing changed: there is no half-made edit, and saving still works.
+    assert_eq!(store.read_pixel(1, 1).unwrap(), [0u8; 4]);
+    store.save().unwrap();
+}
+
+#[test]
+fn a_tile_file_with_the_highest_counter_stops_opening_and_releases_the_folder() {
+    let dir = TestDir::new("file-exhausted");
+    {
+        let store = dir.store(1 << 20);
+        store.save().unwrap();
+    }
+    let stray = dir
+        .0
+        .join(format!("ffffffffffffffff{}.bin", "0".repeat(16)));
+    std::fs::write(&stray, b"x").unwrap();
+
+    let message = TileStore::open(dir.config(1 << 20))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(message.contains("used up"), "{message}");
+
+    // The folder is free again once the stray file is gone.
+    std::fs::remove_file(&stray).unwrap();
+    dir.open(1 << 20);
+}

@@ -376,7 +376,22 @@ pub fn save_manifest(manifest: &Manifest, path: &Path) -> Result<(), StoreError>
         let _ = fs::remove_file(&temp);
         return Err(StoreError::IoError(e));
     }
+    sync_folder(path);
     Ok(())
+}
+
+/// Ask the system to write the folder's entry for the renamed file to disk too, so a power cut
+/// right after saving cannot bring the old file back. This is done where the system allows it
+/// (Linux and macOS). Windows cannot open a folder this way, so nothing is done there.
+fn sync_folder(file: &Path) {
+    #[cfg(unix)]
+    if let Some(folder) = file.parent() {
+        if let Ok(folder) = fs::File::open(folder) {
+            let _ = folder.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = file;
 }
 
 /// Read and check the file.

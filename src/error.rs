@@ -26,6 +26,8 @@ pub enum StoreError {
     NothingToOpen(String),
     /// The folder already holds a saved image, so a new one cannot be started in it.
     FolderHoldsAnImage(String),
+    /// There is no tile ID left to hand out.
+    TileIdsExhausted,
 }
 
 impl fmt::Display for StoreError {
@@ -78,6 +80,11 @@ impl fmt::Display for StoreError {
                 "The folder {} already holds a saved image. Open it, or choose an empty folder \
                  for a new image.",
                 path
+            ),
+            StoreError::TileIdsExhausted => write!(
+                f,
+                "This image has used up all its tile numbers, so it cannot take new edits. \
+                 This should never happen; the history file or the tile folder may be damaged."
             ),
             StoreError::ManifestForeign => write!(
                 f,
