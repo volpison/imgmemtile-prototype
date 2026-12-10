@@ -59,6 +59,7 @@ Finish and test each step before starting the next.
 - Check: close, reopen and compare every branch
 
 ### 6. Measure
+- [x] A command-line tool that runs the measurements: `cargo run --release --bin measure -- --help` (the numbers below still have to be run on real hardware)
 - [ ] Peak memory, disk use after 100 and 1,000 strokes, reload time
 - [ ] Compare tile sizes 128, 256 and 512
 - [ ] Try one compression method and record size and speed

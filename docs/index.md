@@ -9,4 +9,5 @@ Every page of the documentation. The docs check fails if a page is missing here.
 | [Architecture](technical/architecture.md) | How the code is organised |
 | [File format](technical/file-format.md) | What is written to disk |
 | [Tests](technical/testing.md) | Commands and what CI checks |
+| [Measuring](technical/testing.md#measuring-roadmap-step-6) | Running the step 6 measurements |
 | [Decision log](technical/decisions.md) | What was decided, and why |
