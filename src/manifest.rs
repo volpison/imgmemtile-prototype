@@ -71,7 +71,7 @@ fn damaged(what: impl Into<String>) -> StoreError {
     StoreError::ManifestDamaged(what.into())
 }
 
-fn parse_tile_id(hex: &str) -> Result<TileId, StoreError> {
+pub(crate) fn parse_tile_id(hex: &str) -> Result<TileId, StoreError> {
     if hex.len() != 32 || !hex.is_ascii() {
         return Err(damaged(format!(
             "tile ID \"{hex}\" is not 32 hex characters"
@@ -86,7 +86,7 @@ fn parse_tile_id(hex: &str) -> Result<TileId, StoreError> {
 }
 
 /// The counter inside a tile ID (the first 8 bytes, little-endian).
-fn counter_of(id: &TileId) -> u64 {
+pub(crate) fn counter_of(id: &TileId) -> u64 {
     let mut first = [0u8; 8];
     first.copy_from_slice(&id.0[..8]);
     u64::from_le_bytes(first)
@@ -376,7 +376,22 @@ pub fn save_manifest(manifest: &Manifest, path: &Path) -> Result<(), StoreError>
         let _ = fs::remove_file(&temp);
         return Err(StoreError::IoError(e));
     }
+    sync_folder(path);
     Ok(())
+}
+
+/// Ask the system to write the folder's entry for the renamed file to disk too, so a power cut
+/// right after saving cannot bring the old file back. This is done where the system allows it
+/// (Linux and macOS). Windows cannot open a folder this way, so nothing is done there.
+fn sync_folder(file: &Path) {
+    #[cfg(unix)]
+    if let Some(folder) = file.parent() {
+        if let Ok(folder) = fs::File::open(folder) {
+            let _ = folder.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = file;
 }
 
 /// Read and check the file.

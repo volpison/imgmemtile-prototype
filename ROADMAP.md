@@ -55,7 +55,7 @@ Finish and test each step before starting the next.
 - Check: all remaining branches are still pixel-identical
 
 ### 5. Save and reopen
-- [ ] Save history and branches with a `schema_version`
+- [x] Save history and branches with a `schema_version`
 - Check: close, reopen and compare every branch
 
 ### 6. Measure

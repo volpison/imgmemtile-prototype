@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use tile_undo::store::{StoreConfig, TileStore};
-use tile_undo::tile::TileId;
+use tile_undo::tile::{Tile, TileId};
 
 const SIZE: u32 = 256;
 const TILE: u32 = 32;
@@ -224,4 +224,23 @@ fn a_tile_file_with_a_damaged_header_is_reported() {
 #[test]
 fn a_tile_file_with_another_tiles_id_is_reported() {
     damaged_tile_is_reported("wrong-id", |bytes| bytes[0] ^= 0x80);
+}
+
+#[test]
+fn a_tile_file_of_another_size_is_reported_and_not_used() {
+    let dir = TestDir::new("wrong-size");
+    // Room for one tile, so the first tile is only on disk.
+    let store = dir.store(TILE_BYTES);
+    let id = paint_and_commit(&store);
+
+    // A tile that is intact in itself (right ID, right checksum) but 16 x 16 instead of 32 x 32,
+    // as if it came from another image.
+    let other = Tile::new(id, 0, 0, TILE / 2, TILE / 2);
+    std::fs::write(dir.tile_file(&id), other.to_bytes()).unwrap();
+
+    let error = store.read_pixel(0, 0).unwrap_err().to_string();
+    assert!(error.contains("damaged"), "{error}");
+    assert!(error.contains("pixels"), "{error}");
+    // The store is still usable afterwards.
+    assert_eq!(store.read_pixel(3 * TILE, 0).unwrap(), GREEN);
 }

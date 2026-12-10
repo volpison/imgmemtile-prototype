@@ -5,15 +5,19 @@ All notable changes are listed here (Keep a Changelog, SemVer).
 ## [Unreleased]
 
 ### Added
-- The history file format (`manifest.rs`): saves branches with their position and newest node, checks a file before using it, refuses files of another kind and files whose minimum reader version is higher than this program's, and keeps unknown top-level fields (a file whose unknown fields hold a number that could not be kept exactly, such as a fraction or an integer beyond 64 bits, is refused rather than changed). It is not used by the store yet.
+- Save and reopen: `save` writes the history file and `open` brings back every branch with its position and newest node. Opening a folder without a saved image, or with a damaged, foreign or newer file, gives a plain message and leaves the folder free.
+- The history file format (`manifest.rs`): saves branches with their position and newest node, checks a file before using it, refuses files of another kind and files whose minimum reader version is higher than this program's, and keeps unknown top-level fields (a file whose unknown fields hold a number that could not be kept exactly, such as a fraction or an integer beyond 64 bits, is refused rather than changed).
 - Early tile, history and disk store code.
 - Project guidelines, documentation and automated checks.
 - A test that compares the store with a plain pixel buffer, with a large and a tiny RAM budget.
 - Tests for undo, redo, branches and purge, checked against plain pixel buffers.
+- Tests for save and reopen: every branch compared with plain buffers after reopening (also with a tiny RAM budget), a crash between a commit and a save, purge with a saved history, and bad history files.
 - Tests for purge: deleting a branch removes exactly the tile files only that branch used, and every remaining branch keeps its pixels (also with a tiny RAM budget).
 - Tests for the RAM budget (same pixels with a small, a 64 MiB and no budget), failed writes, and missing or damaged tile files.
 
 ### Changed
+- A new image cannot be started in a folder that already holds a saved image; open it instead.
+- Purge updates the saved history before it deletes tile files, so a crash cannot leave a history that names deleted tiles.
 - A branch cannot be created with an empty name.
 - Purge also drops the tiles it removes from RAM, so a stale copy cannot hide that the file is gone. Edits that are not committed yet are not touched.
 - A missing or damaged tile file now gives a plain error that names the tile and says what to do. A damaged file is never used, and never kept in RAM.

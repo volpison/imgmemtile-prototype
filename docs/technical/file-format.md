@@ -16,7 +16,7 @@ When a tile is read, the ID, the size (checked against the length of the pixels)
 
 ## The history file (`manifest.json`)
 
-Written by `manifest.rs`; the store does not use it yet (roadmap step 5, second part). It will sit in the tile folder next to the tile files. It is JSON, so a person can read it.
+Written by `manifest.rs` when the store saves, and read when it opens an image. It sits in the tile folder next to the tile files. It is JSON, so a person can read it.
 
 ```json
 {
@@ -60,11 +60,21 @@ Only nodes that some branch can reach are saved, and they are renumbered. So del
 
 ### Writing
 
-The file is written to `.tmp_manifest.json`, flushed to disk (`sync_all`), and then renamed over the old one, so a crash leaves the old file or the new one. The folder itself is not synced after the rename, so a power cut right after saving can still bring back the old file. The temporary file is removed if anything fails.
+The file is written to `.tmp_manifest.json`, flushed to disk (`sync_all`), and then renamed over the old one, so a crash leaves the old file or the new one. Where the system allows it (Linux and macOS) the folder is synced after the rename too, so a power cut right after saving cannot bring the old file back. Windows cannot open a folder this way, so nothing is done there. The temporary file is removed if anything fails.
 
 ### Version history
 
 | `schema_version` | Change |
 |---|---|
 | 1 | First version. |
+
+### Saving and opening an image
+
+- `save` writes the history file. It needs every edit to be committed or discarded first, because edits that are not committed are not part of the history.
+- `open` reads the history file, takes the folder lock and builds the same branches, cursors and tips. The tile size comes from the file. Tile files are read only when a pixel needs them, so a missing or damaged tile shows up then, with its own message.
+- A folder with a history file cannot be started over with `new`; it must be opened. This is checked after the folder lock is taken, so another store that saved just before cannot be overwritten.
+- A tile file whose size differs from the image's tile size is refused when it is read, as damaged.
+- If no tile ID is left (the counter in the history file, or a tile file in the folder, is at the maximum), opening or editing fails with a plain message instead of wrapping around.
+- `purge` first rewrites the history file, if there is one, and only then deletes tile files. So after a crash of the program, the file never names a tile that was deleted, and a reopen includes the commits made since the last save (purge saved them). The folder is synced after the rename where the system allows it (Linux and macOS); on Windows it is not, so a power cut right after a purge there can in theory bring back the old file.
+- Tile files are written when a commit happens, but the history file only when the image is saved. After a crash the last saved history is what opens; tiles of later commits stay as unused files. When opening, the next tile ID is set above every tile file in the folder, so those files are never overwritten. Purge removes them.
 
