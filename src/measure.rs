@@ -146,6 +146,12 @@ fn parse_number(flag: &str, text: &str) -> Result<u64, String> {
         .map_err(|_| format!("{flag} needs a whole number, not \"{text}\"."))
 }
 
+/// A whole number that must fit in 32 bits; bigger values are refused, never cut down.
+fn parse_u32(flag: &str, text: &str) -> Result<u32, String> {
+    let n = parse_number(flag, text)?;
+    u32::try_from(n).map_err(|_| format!("{flag} {n} is too big."))
+}
+
 pub fn parse_args(args: &[String]) -> Result<Command, String> {
     let mut options = Options::default();
     let mut i = 0;
@@ -173,7 +179,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
             "--help" | "-h" => return Ok(Command::Help),
             "--keep" => options.keep = true,
             "--skip-reload" => options.skip_reload = true,
-            "--size" => options.size = parse_number(flag, &value(flag)?)? as u32,
+            "--size" => options.size = parse_u32(flag, &value(flag)?)?,
             "--ram" => options.ram_bytes = parse_size(&value(flag)?)?,
             "--disk-limit" => options.disk_limit = parse_size(&value(flag)?)?,
             "--dir" => options.dir = PathBuf::from(value(flag)?),
@@ -181,15 +187,13 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
                 let list = value(flag)?;
                 options.tile_sizes = list
                     .split(',')
-                    .map(|t| parse_number(flag, t).map(|n| n as u32))
+                    .map(|t| parse_u32(flag, t))
                     .collect::<Result<_, _>>()?;
             }
-            "--strokes" => options.strokes = parse_number(flag, &value(flag)?)? as u32,
-            "--branches" => options.branches = parse_number(flag, &value(flag)?)? as u32,
-            "--branch-strokes" => {
-                options.branch_strokes = parse_number(flag, &value(flag)?)? as u32
-            }
-            "--verify" => options.verify = parse_number(flag, &value(flag)?)? as u32,
+            "--strokes" => options.strokes = parse_u32(flag, &value(flag)?)?,
+            "--branches" => options.branches = parse_u32(flag, &value(flag)?)?,
+            "--branch-strokes" => options.branch_strokes = parse_u32(flag, &value(flag)?)?,
+            "--verify" => options.verify = parse_u32(flag, &value(flag)?)?,
             "--seed" => options.seed = parse_number(flag, &value(flag)?)?,
             _ => return Err(format!("Unknown option {flag}. Run with --help.")),
         }
@@ -405,7 +409,10 @@ pub struct TileRun {
     /// Set when the disk limit stopped painting: the stroke it stopped at.
     pub stopped_at: Option<u32>,
     pub branches_made: u32,
-    pub branch_strokes_each: u32,
+    /// Strokes really painted on all branches together (fewer than asked if the limit stopped it).
+    pub branch_strokes_done: u32,
+    /// True if the disk limit stopped the branches before all of them were finished.
+    pub branch_partial: bool,
     pub branch_tiles_written: u64,
     pub branch_bytes: u64,
     pub branch_secs: f64,
@@ -613,6 +620,7 @@ fn run_one(
         ));
         let started = Instant::now();
         let before = tiles_written;
+        let mut strokes_done = 0u32;
         'branches: for b in 1..=options.branches {
             let name = format!("branch-{b}");
             store.create_branch("master", &name).map_err(describe)?;
@@ -632,7 +640,9 @@ fn run_one(
                     &mut run.store_ram_peak,
                 )
                 .map_err(describe)? as u64;
+                strokes_done += 1;
                 if tiles_written >= limit_tiles {
+                    run.branch_partial = b < options.branches || stroke < options.branch_strokes;
                     run.stopped_at = Some(options.strokes + stroke);
                     models.push((name, model));
                     run.branches_made = b;
@@ -646,7 +656,7 @@ fn run_one(
         }
         run.branch_secs = started.elapsed().as_secs_f64();
         run.branch_tiles_written = tiles_written - before;
-        run.branch_strokes_each = options.branch_strokes;
+        run.branch_strokes_done = strokes_done;
         run.branch_bytes = run.branch_tiles_written * run.tile_file_bytes;
     }
 
@@ -751,6 +761,18 @@ fn total_memory() -> Option<u64> {
     Some(kib * KIB)
 }
 
+/// Where the files were, without the path itself: a path can hold an account name, and the
+/// report is meant to be pasted into the repository. Only the drive letter is kept.
+fn where_it_was(dir: &Path) -> String {
+    match dir.components().next() {
+        Some(std::path::Component::Prefix(prefix)) => {
+            let text = prefix.as_os_str().to_string_lossy().into_owned();
+            format!("a folder on drive `{text}` (path not shown)")
+        }
+        _ => "a folder chosen with --dir (path not shown)".to_string(),
+    }
+}
+
 /// The report, as Markdown that can be pasted into RESULTS.md.
 pub fn render_markdown(options: &Options, results: &Results) -> String {
     let mut out = String::new();
@@ -770,7 +792,7 @@ pub fn render_markdown(options: &Options, results: &Results) -> String {
         format_bytes(options.ram_bytes),
         options.ram_bytes as f64 * 100.0 / raw as f64
     );
-    let _ = writeln!(out, "| Tile folder | `{}` |", options.dir.display());
+    let _ = writeln!(out, "| Tile folder | {} |", where_it_was(&options.dir));
     let _ = writeln!(
         out,
         "| Disk limit of the test | {} |",
@@ -905,7 +927,7 @@ pub fn render_markdown(options: &Options, results: &Results) -> String {
     );
     row(
         &mut out,
-        "Branches: disk added for each branch",
+        "Branches: disk added",
         results
             .runs
             .iter()
@@ -914,14 +936,16 @@ pub fn render_markdown(options: &Options, results: &Results) -> String {
                     "no branches".to_string()
                 } else {
                     format!(
-                        "{} for {} strokes ({} per stroke)",
-                        format_bytes(r.branch_bytes / u64::from(r.branches_made)),
-                        r.branch_strokes_each,
-                        format_bytes(
-                            r.branch_bytes
-                                / u64::from(r.branches_made)
-                                / u64::from(r.branch_strokes_each.max(1))
-                        )
+                        "{} for {} strokes on {} branches ({} per stroke{})",
+                        format_bytes(r.branch_bytes),
+                        r.branch_strokes_done,
+                        r.branches_made,
+                        format_bytes(r.branch_bytes / u64::from(r.branch_strokes_done.max(1))),
+                        if r.branch_partial {
+                            ", stopped early by the disk limit"
+                        } else {
+                            ""
+                        }
                     )
                 }
             })
@@ -1130,6 +1154,37 @@ mod tests {
     }
 
     #[test]
+    fn numbers_too_big_for_32_bits_are_refused_not_cut_down() {
+        // 2^32 + 256 would become 256 if the high bits were dropped.
+        for flag in [
+            "--size",
+            "--strokes",
+            "--branches",
+            "--branch-strokes",
+            "--verify",
+        ] {
+            let message = parsed(&[flag, "4294967552"]).unwrap_err();
+            assert!(message.contains("too big"), "{flag}: {message}");
+        }
+        assert!(parsed(&["--tile", "256,4294967552"])
+            .unwrap_err()
+            .contains("too big"));
+        // The seed may use all 64 bits.
+        assert_eq!(
+            parsed(&["--seed", "18446744073709551615"]).unwrap().seed,
+            u64::MAX
+        );
+    }
+
+    #[test]
+    fn the_report_does_not_show_the_folder_path() {
+        let options = small("measure-redact");
+        let shown = where_it_was(&options.dir);
+        assert!(shown.contains("path not shown"));
+        assert!(!shown.contains(&*options.dir.to_string_lossy()));
+    }
+
+    #[test]
     fn the_folder_must_be_a_full_path() {
         // A relative path, and a drive letter alone, are refused on every system.
         for dir in ["bench", "E:", "..", "."] {
@@ -1280,6 +1335,29 @@ mod tests {
         assert_eq!(run.branches_made, 0, "no branches after the limit");
         assert!(results.ok());
         assert!(render_markdown(&options, &results).contains("yes, at stroke 1"));
+        let _ = std::fs::remove_dir_all(&options.dir);
+    }
+
+    #[test]
+    fn a_branch_stopped_by_the_limit_reports_the_strokes_it_really_painted() {
+        let options = Options {
+            size: 1024,
+            ram_bytes: 4 * MIB,
+            tile_sizes: vec![256],
+            strokes: 1,
+            branches: 2,
+            branch_strokes: 100,
+            disk_limit: MIB,
+            skip_reload: true,
+            ..small("measure-partial")
+        };
+        let results = run(&options, &mut |_| {}).unwrap();
+
+        let run = &results.runs[0];
+        assert!(run.stopped_at.is_some());
+        assert!(run.branch_partial);
+        assert!(run.branch_strokes_done >= 1 && run.branch_strokes_done < 100);
+        assert!(render_markdown(&options, &results).contains("stopped early"));
         let _ = std::fs::remove_dir_all(&options.dir);
     }
 
