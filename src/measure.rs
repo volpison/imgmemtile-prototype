@@ -218,7 +218,13 @@ impl Options {
         if self.tile_sizes.is_empty() {
             return Err("--tile needs at least one size.".to_string());
         }
+        let mut seen = std::collections::HashSet::new();
         for &tile in &self.tile_sizes {
+            if !seen.insert(tile) {
+                return Err(format!(
+                    "--tile {tile} is listed twice. List each tile size once."
+                ));
+            }
             if !(16..=1024).contains(&tile) {
                 return Err(format!("--tile {tile}: tile sizes go from 16 to 1024."));
             }
@@ -765,10 +771,14 @@ fn total_memory() -> Option<u64> {
 /// report is meant to be pasted into the repository. Only the drive letter is kept.
 fn where_it_was(dir: &Path) -> String {
     match dir.components().next() {
-        Some(std::path::Component::Prefix(prefix)) => {
-            let text = prefix.as_os_str().to_string_lossy().into_owned();
-            format!("a folder on drive `{text}` (path not shown)")
-        }
+        // Only a plain drive letter is shown. A network share (`\\server\share`) can name a
+        // person or a machine, so it is not shown at all.
+        Some(std::path::Component::Prefix(prefix)) => match prefix.kind() {
+            std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) => {
+                format!("a folder on drive `{}:` (path not shown)", letter as char)
+            }
+            _ => "a folder chosen with --dir (path not shown)".to_string(),
+        },
         _ => "a folder chosen with --dir (path not shown)".to_string(),
     }
 }
@@ -1147,6 +1157,7 @@ mod tests {
         assert!(message(&["--ram", "9 parsecs"]).contains("not a size"));
         assert!(message(&["--ram", "1KiB"]).contains("at least 64KiB"));
         assert!(message(&["--disk-limit", "1KiB"]).contains("at least 1MiB"));
+        assert!(message(&["--tile", "256,128,256"]).contains("listed twice"));
         assert!(message(&["--tile", "7"]).contains("16 to 1024"));
         assert!(message(&["--tile", "256,2048"]).contains("16 to 1024"));
         assert!(message(&["--size", "128", "--tile", "256"]).contains("bigger than the image"));
