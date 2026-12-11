@@ -32,6 +32,8 @@ pub struct StoreInner {
     next_tile_id: u64,
     /// Fields of the history file that this version does not know, written back on save.
     manifest_extra: BTreeMap<String, serde_json::Value>,
+    /// Flush each tile file to disk (`sync_all`) before it is renamed into place. Off by default.
+    sync_tiles: bool,
 }
 
 impl Drop for StoreInner {
@@ -72,6 +74,7 @@ impl StoreInner {
             disk_path,
             tile_table: HashMap::new(),
             cache: TileCache::new(ram_budget),
+            sync_tiles: false,
             history,
             current_branch: "master".to_string(),
             tile_size,
@@ -123,6 +126,7 @@ impl StoreInner {
                 disk_path,
                 tile_table: HashMap::new(),
                 cache: TileCache::new(config.ram_budget_bytes),
+                sync_tiles: false,
                 history,
                 current_branch: manifest.current_branch,
                 tile_size: manifest.tile_size,
@@ -319,6 +323,11 @@ impl StoreInner {
         Ok(tile)
     }
 
+    /// Turn flushing of tile files on or off (see `TileStore::set_sync_tiles`).
+    pub fn set_sync_tiles(&mut self, on: bool) {
+        self.sync_tiles = on;
+    }
+
     fn persist_tile(&self, id: &TileId, data: &[u8]) -> Result<(), StoreError> {
         let temp_path = self.disk_path.join(format!(".tmp_{}.bin", id));
         let final_path = self.disk_path.join(format!("{}.bin", id));
@@ -327,6 +336,10 @@ impl StoreInner {
             let mut file = fs::File::create(&temp_path)?;
             file.write_all(data)?;
             file.flush()?;
+            if self.sync_tiles {
+                // Without this a power cut can leave a tile file that is empty or cut off.
+                file.sync_all()?;
+            }
             drop(file);
             fs::rename(&temp_path, &final_path)
         })();

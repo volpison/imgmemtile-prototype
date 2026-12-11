@@ -47,6 +47,18 @@ impl TileStore {
         })
     }
 
+    /// Flush every tile file to disk before it is renamed into place (`sync_all`). This is
+    /// slower and protects the tile files against a power cut. It is off by default, and only
+    /// applies to tiles written afterwards. The history file is always flushed on save.
+    pub fn set_sync_tiles(&self, on: bool) -> Result<(), StoreError> {
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| StoreError::CacheError(e.to_string()))?;
+        inner.set_sync_tiles(on);
+        Ok(())
+    }
+
     /// Save the history so the image can be opened again. Commit or discard edits first.
     pub fn save(&self) -> Result<(), StoreError> {
         self.lock()?.save()

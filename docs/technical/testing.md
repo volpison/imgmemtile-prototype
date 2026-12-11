@@ -19,6 +19,8 @@ cargo run --release --bin measure -- --size 16384 --ram 64MiB --dir D:\bench --d
 cargo run --release --bin measure -- --size 16384 --ram 64MiB --dir "$HOME/bench" --disk-limit 4GiB --tile 128,256,512
 ```
 
+To see what flushing tile files costs, run the same command twice, once without and once with `--sync-tiles`, on the same drive. The report says in its settings table whether tile files were flushed.
+
 The first example is for Windows, the second for Linux and macOS (`$HOME/bench` is under your home folder; use any other folder you can write to). A path that is not absolute on the system you run on is refused.
 
 The tool paints strokes on a large image with a small RAM budget, makes branches, saves, reopens, checks pixels and purges, then prints a Markdown report. Always use `--release`: a debug build is many times slower. Everything is written into a new folder inside `--dir` and removed at the end (`--keep` leaves it). The folder must be given as a full path; a drive letter alone, such as `E:`, is refused. To compare drives, run the same command with a different `--dir`. The defaults are 16384 x 16384 pixels, 64 MiB of RAM, a 2 GiB disk limit and tile size 256.

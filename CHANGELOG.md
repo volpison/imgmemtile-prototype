@@ -5,6 +5,7 @@ All notable changes are listed here (Keep a Changelog, SemVer).
 ## [Unreleased]
 
 ### Added
+- An option to flush every tile file to disk as it is written (`TileStore::set_sync_tiles`, and `measure --sync-tiles`), off by default, so that its cost can be measured.
 - RESULTS.md: the first measurement of the prototype (1 GiB image, 64 MiB cache, three tile sizes).
 - A measuring tool (`cargo run --release --bin measure`): paints a large image on a small RAM budget, makes branches, saves, reopens, checks pixels, purges, and prints a report. The image size, RAM budget, tile sizes, disk limit and the folder (so also the drive) can be chosen.
 - Save and reopen: `save` writes the history file and `open` brings back every branch with its position and newest node. Opening a folder without a saved image, or with a damaged, foreign or newer file, gives a plain message and leaves the folder free.

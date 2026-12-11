@@ -64,6 +64,8 @@ pub struct Options {
     pub verify: u32,
     pub keep: bool,
     pub skip_reload: bool,
+    /// Flush every tile file to disk as it is written (`sync_all`).
+    pub sync_tiles: bool,
 }
 
 impl Default for Options {
@@ -81,6 +83,7 @@ impl Default for Options {
             verify: 2000,
             keep: false,
             skip_reload: false,
+            sync_tiles: false,
         }
     }
 }
@@ -108,6 +111,8 @@ Usage: measure [options]
   --verify N          pixels to check at the end           (default 2000)
   --seed N            starts the pseudo-random strokes     (default 1)
   --keep              do not remove the tile folder at the end
+  --sync-tiles        flush every tile file to disk as it is written (slower, safer);
+                      run once with and once without it to see what it costs
   --skip-reload       do not save, close and reopen the image
   --help              show this text
 
@@ -179,6 +184,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
             "--help" | "-h" => return Ok(Command::Help),
             "--keep" => options.keep = true,
             "--skip-reload" => options.skip_reload = true,
+            "--sync-tiles" => options.sync_tiles = true,
             "--size" => options.size = parse_u32(flag, &value(flag)?)?,
             "--ram" => options.ram_bytes = parse_size(&value(flag)?)?,
             "--disk-limit" => options.disk_limit = parse_size(&value(flag)?)?,
@@ -563,6 +569,7 @@ fn run_one(
         ram_budget_bytes: options.ram_bytes as usize,
     };
     let store = TileStore::new(config.clone(), tile).map_err(describe)?;
+    store.set_sync_tiles(options.sync_tiles).map_err(describe)?;
 
     let mut run = TileRun {
         tile_size: tile,
@@ -686,6 +693,9 @@ fn run_one(
 
         let started = Instant::now();
         let reopened = TileStore::open(config).map_err(describe)?;
+        reopened
+            .set_sync_tiles(options.sync_tiles)
+            .map_err(describe)?;
         run.open_secs = Some(started.elapsed().as_secs_f64());
 
         let started = Instant::now();
@@ -814,6 +824,15 @@ pub fn render_markdown(options: &Options, results: &Results) -> String {
         options.strokes, options.branches, options.branch_strokes
     );
     let _ = writeln!(out, "| Seed | {} |", options.seed);
+    let _ = writeln!(
+        out,
+        "| Tile files flushed to disk (`sync_all`) | {} |",
+        if options.sync_tiles {
+            "yes, every tile file"
+        } else {
+            "no"
+        }
+    );
     let _ = writeln!(
         out,
         "| Build | {} |",
@@ -1143,6 +1162,12 @@ mod tests {
     }
 
     #[test]
+    fn sync_tiles_is_off_unless_asked_for() {
+        assert!(!parsed(&[]).unwrap().sync_tiles);
+        assert!(parsed(&["--sync-tiles"]).unwrap().sync_tiles);
+    }
+
+    #[test]
     fn help_is_not_an_error() {
         assert!(matches!(parse_args(&args(&["--help"])), Ok(Command::Help)));
     }
@@ -1324,6 +1349,23 @@ mod tests {
 
         let text = render_markdown(&options, &results);
         assert!(text.contains("## Results") && text.contains("tile 32"));
+        let _ = std::fs::remove_dir_all(&options.dir);
+    }
+
+    #[test]
+    fn a_run_that_flushes_every_tile_checks_out_and_says_so() {
+        let options = Options {
+            skip_reload: true,
+            sync_tiles: true,
+            ..small("measure-sync")
+        };
+        let results = run(&options, &mut |_| {}).unwrap();
+        assert!(
+            results.ok(),
+            "{:?}",
+            results.runs[0].verification.first_problem
+        );
+        assert!(render_markdown(&options, &results).contains("yes, every tile file"));
         let _ = std::fs::remove_dir_all(&options.dir);
     }
 

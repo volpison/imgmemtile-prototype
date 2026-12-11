@@ -244,3 +244,19 @@ fn a_tile_file_of_another_size_is_reported_and_not_used() {
     // The store is still usable afterwards.
     assert_eq!(store.read_pixel(3 * TILE, 0).unwrap(), GREEN);
 }
+
+#[test]
+fn flushing_every_tile_file_gives_the_same_pixels_and_leaves_no_temporary_files() {
+    let dir = TestDir::new("sync-tiles");
+    let store = dir.store(8 * TILE_BYTES);
+    store.set_sync_tiles(true).unwrap();
+    let expected = paint_a_big_image(&store);
+    assert_same_pixels(&store, &expected, "synced");
+
+    let leftovers = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".tmp_"))
+        .count();
+    assert_eq!(leftovers, 0, "temporary files were left behind");
+}
