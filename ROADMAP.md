@@ -61,10 +61,10 @@ Finish and test each step before starting the next.
 ### 6. Measure
 - [x] A command-line tool that runs the measurements: `cargo run --release --bin measure -- --help` (the numbers below still have to be run on real hardware)
 - [x] Disk use after 100 and 1,000 strokes, reload time (see RESULTS.md)
-- [ ] Peak memory of the whole program (only the cache was measured; the program total is Linux only)
+- [x] Peak memory of the whole program: 75 to 78.5 MiB on Linux with a 64 MiB cache (not measured on Windows)
 - [x] Compare tile sizes 128, 256 and 512 (four runs: an HDD twice and two SSDs)
 - [ ] Try one compression method and record size and speed
-- [x] Write RESULTS.md: hardware, build mode, settings, numbers, decision (`sync_all` cost and process memory still to do)
+- [x] Write RESULTS.md: hardware, build mode, settings, numbers, decision (flushing at save time, compression and Windows memory still to do)
 
 ## What it is not
 - No window, pen input, real brush, layers or adjustments

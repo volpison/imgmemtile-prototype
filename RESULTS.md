@@ -54,13 +54,47 @@ Disk use, tile counts and file counts were exactly the same in all four runs (th
 | | SSD 1 | 355 ms | 295 ms | 292 ms |
 | | SSD 2 | 257 ms | 244 ms | 274 ms |
 
+## The same test on Linux, with and without flushing tile files
+
+The same computer, started with Linux Mint, release build, tile sizes 128 and 256 (and `--sync-tiles` for the flushed runs). Drives: the HDD and SSD 2 with their NTFS partitions (the driver was not recorded), and SSD 1 with a btrfs partition (the same physical SSD as the Windows system drive). Disk use and correctness were again identical, with 0 wrong pixels in every run. Each cell shows the runs in order; the SSD 1 run without flushing was made earlier on the same folder.
+
+| Time for 1,000 strokes | | tile 128 | tile 256 |
+|---|---|---|---|
+| HDD (NTFS) | no flushing | 13.9 s, 9.6 s | 13.0 s, 13.3 s |
+| | `--sync-tiles` | 311 s (one run) | 211 s (one run) |
+| SSD 1 (btrfs) | no flushing | 2.0 s, 2.0 s | 2.4 s, 2.4 s |
+| | `--sync-tiles` | 8.8 s, 8.7 s | 7.2 s, 7.2 s |
+| SSD 2 (NTFS) | no flushing | 9.0 s, 8.0 s | 13.9 s, 12.8 s |
+| | `--sync-tiles` | 15.2 s, 15.1 s | 19.3 s, 19.0 s |
+
+| Save (history file) | | tile 128 | tile 256 |
+|---|---|---|---|
+| HDD (NTFS) | no flushing | 5.9 s, 10.2 s | 11.0 s, 10.3 s |
+| | `--sync-tiles` | 221 ms | 181 ms |
+| SSD 1 (btrfs) | no flushing | 60 ms, 73 ms | 50 ms, 50 ms |
+| | `--sync-tiles` | 15 ms, 22 ms | 18 ms, 15 ms |
+| SSD 2 (NTFS) | no flushing | 295 ms, 154 ms | 757 ms, 708 ms |
+| | `--sync-tiles` | 73 ms, 88 ms | 74 ms, 51 ms |
+
+Whole-program memory, which only Linux reports, peaked at 75 to 78.5 MiB in every run with a 64 MiB tile cache, so about 11 to 14 MiB above the cache.
+
+## What flushing costs
+
+- **Flushing adds a fixed cost to every tile file, whatever its size.** Dividing the extra painting time by the tile files written while painting `master` (2,517 for 128, 1,741 for 256) gives about 2.7 ms per file on SSD 1, 2.6 to 3.3 ms on SSD 2 and 115 to 120 ms on the HDD. The cost per file is about the same for 128 and 256 on each drive, although a 256 file is four times bigger. On the HDD, the 256 run took 0.68 times as long as the 128 run, and it wrote 0.69 times as many files.
+- **That makes the painting 1.4 to 26 times slower**, depending on drive and tile size: 1.8 and 1.4 times on SSD 2, 4.4 and 3.0 times on SSD 1, and 26 and 16 times on the HDD (tile 128 and 256 each).
+- **Why the HDD run took so long.** With flushing, each tile file waits until the disk reports it is safely written before the next one starts. A hard disk has to move its head for each of those waits, so about 120 ms per file times several thousand files (3,780 files for 128, 2,586 for 256, counting the branches) is several minutes; the painting of `master` alone took 311 s and 211 s. This explanation fits the numbers (the cost follows the file count, not the bytes), but it was not profiled, and the NTFS driver on Linux may add to it.
+- **Without flushing, the cost is not gone: it moves to the save.** On the HDD the save took 5.9 to 11 s without flushing and about 0.2 s with it, and on SSD 2 with 256 tiles 0.7 s against 0.05 to 0.07 s. A save flushes the history file, and on Linux that appears to also wait for the data written earlier (probably the cached tile files). On the HDD, painting and saving together took about 20 s without flushing and 311 s with it, about 16 times longer.
+- **On Windows, without flushing, the save stayed short** (19 to 844 ms), so the earlier Windows runs did not show this cost. They are not comparable with the Linux runs on this point.
+- **The file system matters.** The same workload took 2.0 to 2.4 s on btrfs and 8 to 14 s on NTFS (on Linux), and 8 to 12 s on NTFS on Windows, so roughly four to six times longer on NTFS in both cases.
+- **Tile size 128 against 256 gave no consistent winner on Linux.** Without flushing, 128 was faster on SSD 1 (1.2 times) and SSD 2 (1.6 times) and mixed on the HDD. With flushing, 256 was faster on the HDD (1.5 times) and on SSD 1 (1.2 times) and 128 on SSD 2 (1.3 times). On Windows 256 won all four runs. The ranking depends on the operating system and the file system.
+
 ## What the numbers say
 
-- **The RAM budget holds.** The cache filled to 64 MiB and stayed there while a 1 GiB image was painted, and all pixels were right. The 64 MiB is the cache only; the whole program was not measured on Windows (see below).
+- **The RAM budget holds.** The cache filled to 64 MiB and stayed there while a 1 GiB image was painted, and all pixels were right. The 64 MiB is the cache only. The whole program peaked at 75 to 78.5 MiB on Linux (not measured on Windows).
 - **Disk cost follows tile size, because a stroke copies every tile it touches.** One stroke wrote about 2.5 tiles at size 128, 1.7 at 256 and 1.3 at 512, so the bytes per stroke were about 160 KiB, 435 KiB and 1.3 MiB. Doubling the tile size roughly tripled the disk use.
 - **Branches cost what their strokes cost.** A branch is only the tiles its own strokes changed, so a branch of 100 strokes added on average 16 MiB, 42 MiB or 131 MiB (the total of all five divided by five), not a copy of the image. Purge gave that space back.
 - **Opening is quick** (under 70 ms) because tile files are read when a pixel needs them, not at open. Saving writes only the history file, which is flushed to disk; it took between 19 ms and 844 ms (see the noise note below).
-- **Tile size 256 beat 128 in all four runs**, by 1.2 to 1.5 times (1.53, 1.36, 1.24 and 1.22 times, in the order of the table), even though 128 wrote 2.8 times less data. 128 makes the most files (3,780 against 2,586), which is the likely cost, but this was not profiled.
+- **Tile size 256 beat 128 in all four Windows runs**, by 1.2 to 1.5 times (1.53, 1.36, 1.24 and 1.22 times, in the order of the table), even though 128 wrote 2.8 times less data. 128 makes the most files (3,780 against 2,586), which is the likely cost, but this was not profiled.
 - **512 depends on the drive.** It was the slowest on the HDD (20 to 26 s) and the fastest on SSD 2 (8.4 s), and it writes about three times the data of 256. It is not a good default, and it would write the most data per stroke on any drive.
 - **The drive made less difference than expected.** Between the HDD and SSD 2, 256 went from 11.4 s to 9.6 s. The tile files were written without `sync_all`, so the system's write cache hides much of the drive's speed, and painting may be limited by the processor. This was not profiled.
 - **Run-to-run noise is large.** The two HDD runs differ by up to 30% (512: 25.9 s and 20.0 s), and saving the same image with 256 tiles took 145 ms in the first HDD run and 844 ms in the second. Saves ranged from 19 ms to 844 ms in all. Differences under about 30% are not conclusions.
@@ -68,14 +102,16 @@ Disk use, tile counts and file counts were exactly the same in all four runs (th
 
 ## Decision
 
-Keep **256** as the default tile size. In four runs on three drives it was never the slowest, it beat 128 every time, and its disk cost is moderate (0.6 times the raw image with five branches). **128** stays a candidate because it uses 2.8 times less disk; whether the extra files and time are worth that depends on the cost of syncing each tile file to disk, which has not been measured. **512** is out for this workload: three times the disk of 256, slow reads, and slowest on the HDD. The decision holds for this simple workload and is to be checked again when `sync_all` is measured and with a more realistic brush.
+Keep **256** as the default tile size, but treat the choice as open. On Windows it beat 128 in all four runs and its disk cost is moderate (0.6 times the raw image with five branches). On Linux there was no consistent winner (see above), and **128** uses 2.8 times less disk. With flushing on, the cost follows the number of files, which favours 256 (fewer files) on the drives where it mattered most. **512** is out for this workload: three times the disk of 256, slow reads, and slowest on the HDD.
+
+**Flushing every tile file stays off by default.** On an SSD it costs about 3 ms per tile file (a stroke that touches three tiles waits about 8 to 10 ms), and on this HDD about 120 ms per file (a stroke would wait several hundred milliseconds), so it is too slow to do on every commit on a hard disk. The cost is smaller if it is paid less often. The saved image only refers to tile files through the history file, and a crash opens the last saved history, so tile files only have to be on disk before a save, not at every commit. The next measurement is to flush the tile files written since the last save as part of the save, and to compare that with the per-file flush. That is not built yet.
 
 ## What these numbers do not tell
 
 - **The workload is small.** Real brush strokes are larger, longer and often use soft edges, so they touch more tiles. Expect real disk use to be higher. Also only about 15% of the 128 pixel tiles in the image were ever touched.
-- **One computer, a few runs.** Three drives on one computer, with large run-to-run noise. Times from a different processor or a different disk could rank the tile sizes differently.
-- **Memory of the whole program is not measured on Windows.** It is shown on Linux only, so peak memory is still open.
-- **`sync_all` for tile files is still undecided.** These runs wrote tile files without it. The cost of syncing each tile was not measured; it is the next measurement to take, and it matters most for the choice between 128 and 256 because 128 writes more files.
+- **One computer, a few runs.** Three drives and two operating systems on one computer, with large run-to-run noise. The HDD with flushing was run once, because it took several minutes. Times from a different processor or a different disk could rank the tile sizes differently.
+- **Memory of the whole program is not measured on Windows.** It was measured on Linux only (75 to 78.5 MiB).
+- **Flushing was measured on Linux only.** The `--sync-tiles` runs were made on Linux; Windows was not measured. Flushing the tile files at save time instead of at every commit was not measured either.
 - **Compression was not tried.** It needs a crate (for example flate2 or zstd) and is a separate step.
 - **The check is a sample.** About one painted pixel in 64 is remembered, and at most 2,000 of those are checked per branch, so most painted pixels are never compared.
 - **No power-cut or full-disk tests.** The tool stops at its own disk limit, which was not reached.
