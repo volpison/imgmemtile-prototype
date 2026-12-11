@@ -11,7 +11,7 @@ Short answer: yes, for this workload. A 1 GiB image was painted with a 64 MiB ca
 | Tool | `measure.exe`, release build, started as `measure.exe --dir <folder on the HDD> --disk-limit 4GiB --tile 128,256,512` |
 | Image | 16384 x 16384 pixels, 1.00 GiB as raw RGBA |
 | RAM budget | 64 MiB (6.2% of the image) |
-| Drives | Four runs: the hard disk (HDD, drive D:) twice, SSD 1 (drive C:) and SSD 2 (drive E:). Written without `sync_all`, so the system's write cache is in play |
+| Drives | Four runs: the hard disk (HDD, drive D:) twice, SSD 1 (drive C:) and SSD 2 (drive E:). Tile files were written without `sync_all`, so the system's write cache is in play (the history file is flushed to disk on every save) |
 | Computer | Windows x86_64, 4 logical CPUs (an AMD Athlon 200GE with 8 GB RAM, as the owner described it; the tool could not read the RAM size on Windows) |
 | Workload | 1,000 strokes on `master`, then 5 branches of 100 strokes each. A stroke is 20 round dabs of radius 10 pixels in a gently turning line; 70% of strokes start near the previous one. Seed 1 |
 | Checks | While painting, about one painted pixel in 64 is remembered. Afterwards up to 2,000 of those remembered pixels per branch are compared with what is read back, after saving and reopening, and 2,000 on `master` after deleting the branches and purging |
@@ -59,12 +59,12 @@ Disk use, tile counts and file counts were exactly the same in all four runs (th
 - **The RAM budget holds.** The cache filled to 64 MiB and stayed there while a 1 GiB image was painted, and all pixels were right. The 64 MiB is the cache only; the whole program was not measured on Windows (see below).
 - **Disk cost follows tile size, because a stroke copies every tile it touches.** One stroke wrote about 2.5 tiles at size 128, 1.7 at 256 and 1.3 at 512, so the bytes per stroke were about 160 KiB, 435 KiB and 1.3 MiB. Doubling the tile size roughly tripled the disk use.
 - **Branches cost what their strokes cost.** A branch is only the tiles its own strokes changed, so a branch of 100 strokes added on average 16 MiB, 42 MiB or 131 MiB (the total of all five divided by five), not a copy of the image. Purge gave that space back.
-- **Opening is quick** (under 70 ms) because tile files are read when a pixel needs them, not at open. Saving only writes the history file, so it was also quick.
-- **Tile size 256 beat 128 in all four runs**, by 1.2 to 1.4 times, even though 128 wrote 2.8 times less data. 128 makes the most files (3,780 against 2,586), which is the likely cost, but this was not profiled.
+- **Opening is quick** (under 70 ms) because tile files are read when a pixel needs them, not at open. Saving writes only the history file, which is flushed to disk; it took between 19 ms and 844 ms (see the noise note below).
+- **Tile size 256 beat 128 in all four runs**, by 1.2 to 1.5 times (1.53, 1.36, 1.24 and 1.22 times, in the order of the table), even though 128 wrote 2.8 times less data. 128 makes the most files (3,780 against 2,586), which is the likely cost, but this was not profiled.
 - **512 depends on the drive.** It was the slowest on the HDD (20 to 26 s) and the fastest on SSD 2 (8.4 s), and it writes about three times the data of 256. It is not a good default, and it would write the most data per stroke on any drive.
-- **The drive made less difference than expected.** Between the HDD and SSD 2, 256 went from 11.4 s to 9.6 s. The runs wrote without `sync_all`, so the system's write cache hides much of the drive's speed, and painting may be limited by the processor. This was not profiled.
-- **Run-to-run noise is large.** The two HDD runs differ by up to 30% (512: 25.9 s and 20.0 s), and a single save took 844 ms in one run and 19 to 51 ms elsewhere. Differences under about 30% are not conclusions.
-- **Reading a pixel is about 4 to 5 times slower with 512 tiles** (about 715 µs against 115 to 210 µs). `read_pixel` copies the whole tile on every call, which is the likely cause; it is a known gap and was not profiled.
+- **The drive made less difference than expected.** Between the HDD and SSD 2, 256 went from 11.4 s to 9.6 s. The tile files were written without `sync_all`, so the system's write cache hides much of the drive's speed, and painting may be limited by the processor. This was not profiled.
+- **Run-to-run noise is large.** The two HDD runs differ by up to 30% (512: 25.9 s and 20.0 s), and saving the same image with 256 tiles took 145 ms in the first HDD run and 844 ms in the second. Saves ranged from 19 ms to 844 ms in all. Differences under about 30% are not conclusions.
+- **Reading a pixel is about 3 to 6 times slower with 512 tiles** (710 to 750 µs against 115 to 210 µs for the other sizes; 3.4 to 5.3 times slower than 256 and 3.6 to 6.3 times slower than 128, depending on the drive). `read_pixel` copies the whole tile on every call, which is the likely cause; it is a known gap and was not profiled.
 
 ## Decision
 
