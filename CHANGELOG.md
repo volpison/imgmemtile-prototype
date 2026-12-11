@@ -5,6 +5,8 @@ All notable changes are listed here (Keep a Changelog, SemVer).
 ## [Unreleased]
 
 ### Added
+- RESULTS.md: the first measurement of the prototype (1 GiB image, 64 MiB cache, three tile sizes).
+- A measuring tool (`cargo run --release --bin measure`): paints a large image on a small RAM budget, makes branches, saves, reopens, checks pixels, purges, and prints a report. The image size, RAM budget, tile sizes, disk limit and the folder (so also the drive) can be chosen.
 - Save and reopen: `save` writes the history file and `open` brings back every branch with its position and newest node. Opening a folder without a saved image, or with a damaged, foreign or newer file, gives a plain message and leaves the folder free.
 - The history file format (`manifest.rs`): saves branches with their position and newest node, checks a file before using it, refuses files of another kind and files whose minimum reader version is higher than this program's, and keeps unknown top-level fields (a file whose unknown fields hold a number that could not be kept exactly, such as a fraction or an integer beyond 64 bits, is refused rather than changed).
 - Early tile, history and disk store code.

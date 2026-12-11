@@ -11,8 +11,23 @@ node scripts/check-headers.mjs
 
 CI runs the Rust checks on Windows and Linux. Clippy warnings are shown but do not fail the run yet.
 
+## Measuring (roadmap step 6)
+
+```
+cargo run --release --bin measure -- --help
+cargo run --release --bin measure -- --size 16384 --ram 64MiB --dir D:\bench --disk-limit 4GiB --tile 128,256,512
+cargo run --release --bin measure -- --size 16384 --ram 64MiB --dir "$HOME/bench" --disk-limit 4GiB --tile 128,256,512
+```
+
+The first example is for Windows, the second for Linux and macOS (`$HOME/bench` is under your home folder; use any other folder you can write to). A path that is not absolute on the system you run on is refused.
+
+The tool paints strokes on a large image with a small RAM budget, makes branches, saves, reopens, checks pixels and purges, then prints a Markdown report. Always use `--release`: a debug build is many times slower. Everything is written into a new folder inside `--dir` and removed at the end (`--keep` leaves it). The folder must be given as a full path; a drive letter alone, such as `E:`, is refused. To compare drives, run the same command with a different `--dir`. The defaults are 16384 x 16384 pixels, 64 MiB of RAM, a 2 GiB disk limit and tile size 256.
+
+The disk limit belongs to the test: it counts the tile bytes it has written and checks the count after each whole stroke, so it is an estimate and not a cap: the tool can write up to one stroke more than the limit before it stops (with very big tiles, several megabytes). The store has no limit of its own yet. The report does not print the folder path, only a plain drive letter on Windows (a network share is not shown either), so it can be pasted into the repository. Each tile size may be listed only once. The report shows memory of the whole program only on Linux.
+
 ## Test files
 
+- `src/measure.rs` (unit tests): reading sizes and options, refusing bad settings, strokes that repeat exactly for one seed, a small run with the report, the disk limit, and a folder that cannot be used. The run with a reload has a name starting with `json_`.
 - `tests/pixel_buffer.rs`: the store gives the same pixels as a plain buffer, with a large and a tiny RAM budget.
 - `tests/history_tree.rs`: undo, redo and branches. Each branch is compared with a plain buffer after switching back and forth, also with a tiny budget. Also covers uncommitted edits, deleting branches and purge.
 - `tests/disk_and_budget.rs`: the same pixels under any RAM budget, a failed write (a folder blocks the tile file), and missing or damaged tile files (flipped pixel or checksum, cut off, empty, bad header, wrong ID).
