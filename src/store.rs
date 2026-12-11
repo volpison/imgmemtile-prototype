@@ -48,8 +48,12 @@ impl TileStore {
     }
 
     /// Flush every tile file to disk before it is renamed into place (`sync_all`). This is
-    /// slower and protects the tile files against a power cut. It is off by default, and only
-    /// applies to tiles written afterwards. The history file is always flushed on save.
+    /// slower, and it lowers the risk of a tile file with empty or cut-off contents after a
+    /// power cut. It does not guarantee that the file survives: the folder is not synced after
+    /// the rename (Windows cannot do that), so the new name may still be lost. It is off by
+    /// default, and only applies to tiles written afterwards. The history file is flushed on
+    /// every save, but it is only written when `save` is called, so work since the last save
+    /// can still be lost.
     pub fn set_sync_tiles(&self, on: bool) -> Result<(), StoreError> {
         let mut inner = self
             .inner
