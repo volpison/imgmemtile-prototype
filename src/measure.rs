@@ -21,10 +21,9 @@ pub const MIB: u64 = 1024 * KIB;
 pub const GIB: u64 = 1024 * MIB;
 
 /// Round dabs of this radius (in pixels) make up a stroke.
-const RADIUS: i32 = 10;
+const DEFAULT_RADIUS: u32 = 10;
 /// Dabs per stroke, and the distance between two dabs.
-const DABS: usize = 20;
-const STEP: i32 = 6;
+const DEFAULT_DABS: u32 = 20;
 /// A stroke starts near the previous one this often (out of 100), as in real painting.
 const NEAR_PERCENT: u32 = 70;
 const NEAR_DISTANCE: u32 = 300;
@@ -43,6 +42,18 @@ const COLORS: [[u8; 4]; 6] = [
 // ---------------------------------------------------------------------------------------------
 // Options
 // ---------------------------------------------------------------------------------------------
+
+/// How a stroke looks. The shapes and positions of the strokes are the same for both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Brush {
+    /// Round dabs of one solid colour with hard edges, as in the first measurements.
+    #[default]
+    Hard,
+    /// Soft edges, a little grain in the opacity and in the colour of every pixel, and
+    /// overlapping dabs that build up. Closer to real painting, which has many more
+    /// different pixel values and so is harder to compress and costs more disk.
+    Soft,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
@@ -66,6 +77,11 @@ pub struct Options {
     pub skip_reload: bool,
     /// When tile files are flushed to disk (`sync_all`).
     pub tile_sync: TileSync,
+    pub brush: Brush,
+    /// Radius of a dab in pixels, and the number of dabs in a stroke. A bigger or longer
+    /// stroke touches more tiles, so it costs more disk.
+    pub radius: u32,
+    pub dabs: u32,
 }
 
 impl Default for Options {
@@ -84,6 +100,9 @@ impl Default for Options {
             keep: false,
             skip_reload: false,
             tile_sync: TileSync::Off,
+            brush: Brush::Hard,
+            radius: DEFAULT_RADIUS,
+            dabs: DEFAULT_DABS,
         }
     }
 }
@@ -110,6 +129,10 @@ Usage: measure [options]
   --branch-strokes N  strokes painted on each branch       (default 100)
   --verify N          pixels to check at the end           (default 2000)
   --seed N            starts the pseudo-random strokes     (default 1)
+  --radius N          radius of a dab in pixels, 2 to 200      (default 10)
+  --dabs N            dabs in a stroke, 1 to 2000              (default 20)
+  --brush hard|soft   hard: solid round dabs (the first measurements);
+                      soft: soft edges and grain, like real painting   (default hard)
   --keep              do not remove the tile folder at the end
   --sync-tiles        flush every tile file to disk as it is written (slow, safer)
   --sync-at-save      flush the tile files all together when the image is saved, before
@@ -225,6 +248,15 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
             "--branch-strokes" => options.branch_strokes = parse_u32(flag, &value(flag)?)?,
             "--verify" => options.verify = parse_u32(flag, &value(flag)?)?,
             "--seed" => options.seed = parse_number(flag, &value(flag)?)?,
+            "--radius" => options.radius = parse_u32(flag, &value(flag)?)?,
+            "--dabs" => options.dabs = parse_u32(flag, &value(flag)?)?,
+            "--brush" => {
+                options.brush = match value(flag)?.trim().to_ascii_lowercase().as_str() {
+                    "hard" => Brush::Hard,
+                    "soft" => Brush::Soft,
+                    other => return Err(format!("--brush must be hard or soft, not \"{other}\".")),
+                }
+            }
             _ => return Err(format!("Unknown option {flag}. Run with --help.")),
         }
     }
@@ -276,6 +308,15 @@ impl Options {
         }
         if self.disk_limit < MIB {
             return Err("--disk-limit must be at least 1MiB.".to_string());
+        }
+        if !(2..=200).contains(&self.radius) {
+            return Err("--radius must be between 2 and 200.".to_string());
+        }
+        if self.radius * 2 >= self.size {
+            return Err("--radius is too big for this image size.".to_string());
+        }
+        if !(1..=2000).contains(&self.dabs) {
+            return Err("--dabs must be between 1 and 2000.".to_string());
         }
         if self.strokes == 0 {
             return Err("--strokes must be at least 1.".to_string());
@@ -329,7 +370,15 @@ const DIRECTIONS: [(i32, i32); 8] = [
 /// The dab positions of one stroke. It starts near `previous` most of the time, so some tiles
 /// are painted again and again, and it wanders in a gently turning line. Only whole numbers
 /// are used, so the same seed gives the same strokes on every system.
-pub fn plan_stroke(rng: &mut Rng, size: u32, previous: (i32, i32)) -> Vec<(i32, i32)> {
+pub fn plan_stroke(
+    rng: &mut Rng,
+    size: u32,
+    previous: (i32, i32),
+    dab_count: u32,
+    radius: u32,
+) -> Vec<(i32, i32)> {
+    // Dabs are spaced at 60% of the radius (6 pixels for the default radius of 10).
+    let step = (radius as i32 * 3 / 5).max(2);
     let max = size as i32 - 1;
     let (mut x, mut y) = if rng.below(100) < NEAR_PERCENT {
         let spread = NEAR_DISTANCE * 2 + 1;
@@ -344,14 +393,14 @@ pub fn plan_stroke(rng: &mut Rng, size: u32, previous: (i32, i32)) -> Vec<(i32, 
     y = y.clamp(0, max);
 
     let mut direction = rng.below(8) as usize;
-    let mut dabs = Vec::with_capacity(DABS);
-    for _ in 0..DABS {
+    let mut dabs = Vec::with_capacity(dab_count as usize);
+    for _ in 0..dab_count {
         dabs.push((x, y));
         // Turn one step left, none, or one step right.
         direction = (direction + 7 + rng.below(3) as usize) % 8;
         let (dx, dy) = DIRECTIONS[direction];
-        x = (x + dx * STEP).clamp(0, max);
-        y = (y + dy * STEP).clamp(0, max);
+        x = (x + dx * step).clamp(0, max);
+        y = (y + dy * step).clamp(0, max);
     }
     dabs
 }
@@ -383,30 +432,111 @@ impl Model {
     }
 }
 
+/// A fixed mix of two numbers and a seed, so grain is the same on every system.
+fn grain(x: u32, y: u32, seed: u64) -> u32 {
+    let mut h = u64::from(x).wrapping_mul(0x9E37_79B1_85EB_CA87)
+        ^ u64::from(y).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ seed.wrapping_mul(0x1656_67B1_9E37_79F9);
+    h ^= h >> 32;
+    h = h.wrapping_mul(0xD6E8_FEB8_6659_FD93);
+    h ^= h >> 32;
+    h as u32
+}
+
+/// The pixels of one soft stroke: every dab fades from full opacity in the middle to none at
+/// the edge, dabs that overlap build up, and the opacity and each colour channel get a little
+/// grain. Only whole numbers are used. Pixels are written over what was there (they are not
+/// blended with it), which is a simplification; what matters for disk use is that the pixel
+/// values are varied.
+pub fn soft_pixels(
+    dabs: &[(i32, i32)],
+    color: [u8; 4],
+    size: u32,
+    seed: u64,
+    radius: u32,
+) -> Vec<((u32, u32), [u8; 4])> {
+    let radius = radius as i32;
+    let r2 = radius * radius;
+    let mut coverage: HashMap<(u32, u32), u32> = HashMap::new();
+    for &(cx, cy) in dabs {
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                let (x, y) = (cx + dx, cy + dy);
+                let d2 = dx * dx + dy * dy;
+                if d2 > r2 || x < 0 || y < 0 || x >= size as i32 || y >= size as i32 {
+                    continue;
+                }
+                // 255 in the middle, 0 at the edge, falling off smoothly.
+                let t = (255 * (r2 - d2) / r2) as u32;
+                let a = t * t / 255;
+                let acc = coverage.entry((x as u32, y as u32)).or_insert(0);
+                *acc = *acc + a - *acc * a / 255;
+            }
+        }
+    }
+
+    let mut pixels: Vec<_> = coverage
+        .into_iter()
+        .filter(|&(_, acc)| acc > 0)
+        .map(|((x, y), acc)| {
+            let g = grain(x, y, seed);
+            // Opacity between 75% and 100% of the build-up, colour channels +/- 8.
+            let alpha = (acc * (192 + (g & 63)) / 255).min(255) as u8;
+            let jitter = |channel: u8, shift: u32| {
+                (i32::from(channel) + ((g >> shift) & 15) as i32 - 8).clamp(0, 255) as u8
+            };
+            (
+                (x, y),
+                [
+                    jitter(color[0], 8),
+                    jitter(color[1], 12),
+                    jitter(color[2], 16),
+                    alpha,
+                ],
+            )
+        })
+        .collect();
+    // The order of a hash map is not fixed; the order of writing must be.
+    pixels.sort_unstable_by_key(|(p, _)| *p);
+    pixels
+}
+
 /// Paint one stroke and commit it. Returns the number of tiles it wrote.
 fn paint_stroke(
     store: &TileStore,
     dabs: &[(i32, i32)],
     color: [u8; 4],
-    size: u32,
+    options: &Options,
     model: &mut Model,
     store_ram_peak: &mut u64,
 ) -> Result<usize, StoreError> {
+    let (size, brush, seed) = (options.size, options.brush, options.seed);
+    let radius = options.radius as i32;
     let mut changes: HashMap<(u32, u32), TileId> = HashMap::new();
-    for &(cx, cy) in dabs {
-        for dy in -RADIUS..=RADIUS {
-            for dx in -RADIUS..=RADIUS {
-                let (x, y) = (cx + dx, cy + dy);
-                if dx * dx + dy * dy > RADIUS * RADIUS
-                    || x < 0
-                    || y < 0
-                    || x >= size as i32
-                    || y >= size as i32
-                {
-                    continue;
+    match brush {
+        Brush::Hard => {
+            for &(cx, cy) in dabs {
+                for dy in -radius..=radius {
+                    for dx in -radius..=radius {
+                        let (x, y) = (cx + dx, cy + dy);
+                        if dx * dx + dy * dy > radius * radius
+                            || x < 0
+                            || y < 0
+                            || x >= size as i32
+                            || y >= size as i32
+                        {
+                            continue;
+                        }
+                        changes.extend(store.write_pixel(x as u32, y as u32, color)?);
+                        model.remember(x as u32, y as u32, color);
+                    }
                 }
-                changes.extend(store.write_pixel(x as u32, y as u32, color)?);
-                model.remember(x as u32, y as u32, color);
+            }
+        }
+        Brush::Soft => {
+            for ((x, y), pixel) in soft_pixels(dabs, color, size, seed, options.radius) {
+                changes.extend(store.write_pixel(x, y, pixel)?);
+                model.remember(x, y, pixel);
             }
         }
     }
@@ -622,13 +752,19 @@ fn run_one(
     let checkpoints = checkpoint_strokes(options.strokes);
     let started = Instant::now();
     for stroke in 1..=options.strokes {
-        let dabs = plan_stroke(&mut rng, options.size, previous);
+        let dabs = plan_stroke(
+            &mut rng,
+            options.size,
+            previous,
+            options.dabs,
+            options.radius,
+        );
         previous = dabs[0];
         tiles_written += paint_stroke(
             &store,
             &dabs,
             COLORS[stroke as usize % COLORS.len()],
-            options.size,
+            options,
             &mut master_model,
             &mut run.store_ram_peak,
         )
@@ -672,13 +808,19 @@ fn run_one(
             let mut rng = Rng::new(options.seed.wrapping_add(1000 + u64::from(b)));
             let mut previous = (options.size as i32 / 2, options.size as i32 / 2);
             for stroke in 1..=options.branch_strokes {
-                let dabs = plan_stroke(&mut rng, options.size, previous);
+                let dabs = plan_stroke(
+                    &mut rng,
+                    options.size,
+                    previous,
+                    options.dabs,
+                    options.radius,
+                );
                 previous = dabs[0];
                 tiles_written += paint_stroke(
                     &store,
                     &dabs,
                     COLORS[(stroke + b) as usize % COLORS.len()],
-                    options.size,
+                    options,
                     &mut model,
                     &mut run.store_ram_peak,
                 )
@@ -854,6 +996,19 @@ pub fn render_markdown(options: &Options, results: &Results) -> String {
         options.strokes, options.branches, options.branch_strokes
     );
     let _ = writeln!(out, "| Seed | {} |", options.seed);
+    let _ = writeln!(
+        out,
+        "| Stroke | {} dabs of radius {} pixels |",
+        options.dabs, options.radius
+    );
+    let _ = writeln!(
+        out,
+        "| Brush | {} |",
+        match options.brush {
+            Brush::Hard => "hard (solid round dabs)",
+            Brush::Soft => "soft (soft edges and grain)",
+        }
+    );
     let _ = writeln!(
         out,
         "| Tile files flushed to disk (`sync_all`) | {} |",
@@ -1226,6 +1381,111 @@ mod tests {
     }
 
     #[test]
+    fn the_brush_can_be_chosen_and_is_hard_by_default() {
+        assert_eq!(parsed(&[]).unwrap().brush, Brush::Hard);
+        assert_eq!(parsed(&["--brush", "soft"]).unwrap().brush, Brush::Soft);
+        assert_eq!(parsed(&["--brush=HARD"]).unwrap().brush, Brush::Hard);
+        let message = parsed(&["--brush", "airbrush"]).unwrap_err();
+        assert!(message.contains("hard or soft"), "{message}");
+    }
+
+    #[test]
+    fn soft_strokes_repeat_exactly_and_stay_inside_the_image() {
+        let mut rng = Rng::new(5);
+        let dabs = plan_stroke(&mut rng, 500, (250, 250), DEFAULT_DABS, DEFAULT_RADIUS);
+        let first = soft_pixels(&dabs, [200, 30, 30, 255], 500, 1, DEFAULT_RADIUS);
+        assert_eq!(
+            first,
+            soft_pixels(&dabs, [200, 30, 30, 255], 500, 1, DEFAULT_RADIUS)
+        );
+        assert_ne!(
+            first,
+            soft_pixels(&dabs, [200, 30, 30, 255], 500, 2, DEFAULT_RADIUS)
+        );
+        assert!(first.iter().all(|((x, y), _)| *x < 500 && *y < 500));
+        // Written in a fixed order.
+        assert!(first.windows(2).all(|w| w[0].0 < w[1].0));
+    }
+
+    #[test]
+    fn a_soft_stroke_has_soft_edges_and_many_different_pixel_values() {
+        let dabs = [(100, 100)];
+        let pixels = soft_pixels(&dabs, [200, 30, 30, 255], 200, 1, DEFAULT_RADIUS);
+        let alphas: std::collections::HashSet<u8> = pixels.iter().map(|(_, c)| c[3]).collect();
+        let colors: std::collections::HashSet<[u8; 4]> = pixels.iter().map(|(_, c)| *c).collect();
+        // A hard dab has one value; a soft one has an edge that fades and grain on top.
+        assert!(alphas.len() > 60, "{} different opacities", alphas.len());
+        assert!(colors.len() > 200, "{} different pixels", colors.len());
+        assert!(pixels.iter().any(|(_, c)| c[3] < 40), "no faint edge");
+        assert!(pixels.iter().any(|(_, c)| c[3] > 180), "no solid middle");
+        // The colour stays close to the one asked for.
+        assert!(pixels
+            .iter()
+            .all(|(_, c)| c[0].abs_diff(200) <= 8 && c[1].abs_diff(30) <= 8));
+    }
+
+    #[test]
+    fn overlapping_soft_dabs_build_up() {
+        let one = soft_pixels(&[(50, 50)], [10, 10, 10, 255], 100, 1, DEFAULT_RADIUS);
+        let many = soft_pixels(
+            &[(50, 50), (50, 50), (50, 50)],
+            [10, 10, 10, 255],
+            100,
+            1,
+            DEFAULT_RADIUS,
+        );
+        let total =
+            |p: &[((u32, u32), [u8; 4])]| p.iter().map(|(_, c)| u64::from(c[3])).sum::<u64>();
+        assert!(total(&many) > total(&one));
+    }
+
+    #[test]
+    fn the_size_of_a_stroke_can_be_chosen_and_must_make_sense() {
+        let options = parsed(&["--radius", "40", "--dabs=60"]).unwrap();
+        assert_eq!((options.radius, options.dabs), (40, 60));
+        assert_eq!(parsed(&[]).unwrap().radius, 10);
+        assert_eq!(parsed(&[]).unwrap().dabs, 20);
+        for list in [
+            ["--radius", "1"],
+            ["--radius", "201"],
+            ["--dabs", "0"],
+            ["--dabs", "2001"],
+        ] {
+            assert!(parsed(&list).is_err(), "{list:?}");
+        }
+        // A dab wider than the image.
+        let message = parsed(&["--size", "128", "--tile", "64", "--radius", "70"]).unwrap_err();
+        assert!(message.contains("too big"), "{message}");
+    }
+
+    #[test]
+    fn bigger_and_longer_strokes_touch_more_tiles() {
+        let tiles = |radius: u32, dabs: u32| {
+            let options = Options {
+                size: 1024,
+                tile_sizes: vec![64],
+                radius,
+                dabs,
+                strokes: 8,
+                branches: 0,
+                skip_reload: true,
+                ram_bytes: 4 * MIB,
+                ..small("measure-bigger")
+            };
+            let results = run(&options, &mut |_| {}).unwrap();
+            let files = results.runs[0].scanned_files;
+            let _ = std::fs::remove_dir_all(&options.dir);
+            files
+        };
+        let small_strokes = tiles(10, 20);
+        let big_strokes = tiles(30, 40);
+        assert!(
+            big_strokes > small_strokes,
+            "{big_strokes} against {small_strokes}"
+        );
+    }
+
+    #[test]
     fn help_is_not_an_error() {
         assert!(matches!(parse_args(&args(&["--help"])), Ok(Command::Help)));
     }
@@ -1294,7 +1554,7 @@ mod tests {
             let mut previous = (100, 100);
             let mut all = Vec::new();
             for _ in 0..50 {
-                let dabs = plan_stroke(&mut rng, 1000, previous);
+                let dabs = plan_stroke(&mut rng, 1000, previous, DEFAULT_DABS, DEFAULT_RADIUS);
                 previous = dabs[0];
                 all.push(dabs);
             }
@@ -1310,8 +1570,8 @@ mod tests {
         let mut previous = (500, 500);
         let mut near = 0;
         for _ in 0..200 {
-            let dabs = plan_stroke(&mut rng, 1000, previous);
-            assert_eq!(dabs.len(), DABS);
+            let dabs = plan_stroke(&mut rng, 1000, previous, DEFAULT_DABS, DEFAULT_RADIUS);
+            assert_eq!(dabs.len(), DEFAULT_DABS as usize);
             for &(x, y) in &dabs {
                 assert!((0..1000).contains(&x) && (0..1000).contains(&y));
             }
@@ -1425,6 +1685,37 @@ mod tests {
         );
         assert!(render_markdown(&options, &results).contains("every tile file as it is written"));
         let _ = std::fs::remove_dir_all(&options.dir);
+    }
+
+    #[test]
+    fn a_soft_run_checks_out_and_touches_about_the_same_tiles_as_a_hard_run() {
+        let hard = Options {
+            skip_reload: true,
+            ..small("measure-brush-hard")
+        };
+        let soft = Options {
+            brush: Brush::Soft,
+            skip_reload: true,
+            ..small("measure-brush-soft")
+        };
+        let hard_results = run(&hard, &mut |_| {}).unwrap();
+        let soft_results = run(&soft, &mut |_| {}).unwrap();
+        assert!(
+            soft_results.ok(),
+            "{:?}",
+            soft_results.runs[0].verification.first_problem
+        );
+        assert!(soft_results.runs[0].verification.checked > 0);
+        // The same strokes, so nearly the same tiles are touched. The faint outer ring of a
+        // soft dab has no opacity and is not written, so the counts can differ a little.
+        let (hard_files, soft_files) = (
+            hard_results.runs[0].scanned_files as i64,
+            soft_results.runs[0].scanned_files as i64,
+        );
+        assert!(soft_files > 0 && (hard_files - soft_files).abs() * 100 <= hard_files * 15);
+        assert!(render_markdown(&soft, &soft_results).contains("soft (soft edges and grain)"));
+        let _ = std::fs::remove_dir_all(&hard.dir);
+        let _ = std::fs::remove_dir_all(&soft.dir);
     }
 
     #[test]

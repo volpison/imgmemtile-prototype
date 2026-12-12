@@ -135,7 +135,7 @@ Keep **256** as the default tile size, but treat the choice as open. On Windows 
 
 ## What these numbers do not tell
 
-- **The workload is small.** Real brush strokes are larger, longer and often use soft edges, so they touch more tiles. Expect real disk use to be higher. Also only about 15% of the 128 pixel tiles in the image were ever touched.
+- **The workload is small.** (The test can now paint bigger and softer strokes: see `--radius`, `--dabs` and `--brush` in the testing guide. The numbers here were made with the small default strokes.) Real brush strokes are larger, longer and often use soft edges, so they touch more tiles. Expect real disk use to be higher. Also only about 15% of the 128 pixel tiles in the image were ever touched.
 - **One computer, a few runs.** Three drives and two operating systems on one computer, with large run-to-run noise. The HDD with flushing was run once, because it took several minutes. Times from a different processor or a different disk could rank the tile sizes differently.
 - **Memory of the whole program is not measured on Windows.** It was measured on Linux only (75 to 78.5 MiB).
 - **Flushing was not measured everywhere.** Flushing every tile on Windows was measured only on SSD 2, and flushing at save only for one save of all files at the end. Flushing outside the lock, in a background thread, or in several threads at once was not tried.
