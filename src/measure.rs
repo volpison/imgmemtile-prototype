@@ -161,9 +161,7 @@ fn parse_u32(flag: &str, text: &str) -> Result<u32, String> {
 
 pub fn parse_args(args: &[String]) -> Result<Command, String> {
     let mut options = Options::default();
-    if args.iter().any(|a| a == "--sync-tiles") && args.iter().any(|a| a == "--sync-at-save") {
-        return Err("Use only one of --sync-tiles and --sync-at-save.".to_string());
-    }
+    let mut sync_flags = 0;
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
@@ -185,12 +183,32 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
             Ok(v.clone())
         };
 
+        // Options that take no value refuse one, so `--keep=false` is not read as `--keep`.
+        if inline.is_some()
+            && matches!(
+                flag,
+                "--help" | "--keep" | "--skip-reload" | "--sync-tiles" | "--sync-at-save"
+            )
+        {
+            return Err(format!("{flag} takes no value. Run with --help."));
+        }
         match flag {
             "--help" | "-h" => return Ok(Command::Help),
             "--keep" => options.keep = true,
             "--skip-reload" => options.skip_reload = true,
-            "--sync-tiles" => options.tile_sync = TileSync::EveryTile,
-            "--sync-at-save" => options.tile_sync = TileSync::AtSave,
+            "--sync-tiles" | "--sync-at-save" => {
+                sync_flags += 1;
+                if sync_flags > 1 {
+                    return Err(
+                        "Use only one of --sync-tiles and --sync-at-save, once.".to_string()
+                    );
+                }
+                options.tile_sync = if flag == "--sync-tiles" {
+                    TileSync::EveryTile
+                } else {
+                    TileSync::AtSave
+                };
+            }
             "--size" => options.size = parse_u32(flag, &value(flag)?)?,
             "--ram" => options.ram_bytes = parse_size(&value(flag)?)?,
             "--disk-limit" => options.disk_limit = parse_size(&value(flag)?)?,
@@ -1190,6 +1208,19 @@ mod tests {
     fn the_two_ways_of_flushing_cannot_be_mixed_and_flushing_at_save_needs_the_save() {
         let both = parsed(&["--sync-tiles", "--sync-at-save"]).unwrap_err();
         assert!(both.contains("only one"), "{both}");
+        // The same two options written in other ways are caught as well.
+        for list in [
+            ["--sync-tiles=true", "--sync-at-save"],
+            ["--sync-at-save", "--sync-tiles"],
+            ["--sync-tiles", "--sync-tiles"],
+        ] {
+            assert!(parsed(&list).is_err(), "{list:?}");
+        }
+        for flag in ["--sync-tiles", "--sync-at-save", "--keep", "--skip-reload"] {
+            let text = format!("{flag}=false");
+            let message = parsed(&[&text]).unwrap_err();
+            assert!(message.contains("takes no value"), "{text}: {message}");
+        }
         let skipped = parsed(&["--sync-at-save", "--skip-reload"]).unwrap_err();
         assert!(skipped.contains("needs the save"), "{skipped}");
     }
