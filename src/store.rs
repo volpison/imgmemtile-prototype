@@ -26,6 +26,19 @@ impl Default for StoreConfig {
     }
 }
 
+/// When tile files are flushed to disk (`sync_all`). See `TileStore::set_tile_sync`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TileSync {
+    /// Never. Fastest; a power cut can leave tile files empty or cut off.
+    #[default]
+    Off,
+    /// Every tile file as it is written. Slow, especially on a hard disk.
+    EveryTile,
+    /// All tile files written since the last save, as part of the next save and before the
+    /// history file is written, so that a saved history never names a tile that is not on disk.
+    AtSave,
+}
+
 /// The main image store: tiles on disk, LRU in RAM, history tree.
 pub struct TileStore {
     inner: Mutex<StoreInner>,
@@ -55,11 +68,26 @@ impl TileStore {
     /// every save, but it is only written when `save` is called, so work since the last save
     /// can still be lost.
     pub fn set_sync_tiles(&self, on: bool) -> Result<(), StoreError> {
+        self.set_tile_sync(if on {
+            TileSync::EveryTile
+        } else {
+            TileSync::Off
+        })
+    }
+
+    /// Choose when tile files are flushed to disk: never, as each is written, or all at once
+    /// as part of `save`. `AtSave` keeps a list of the tile files written since the last save
+    /// and flushes them just before the history file is written, so a saved history never
+    /// names a tile file that was not flushed. It is cheaper than `EveryTile`, because the
+    /// wait happens once per save instead of once per tile. The same limits apply as for
+    /// `set_sync_tiles`: the folder is not synced, and work since the last save can be lost.
+    /// A list that is waiting stays until the next save, also if the mode is changed.
+    pub fn set_tile_sync(&self, mode: TileSync) -> Result<(), StoreError> {
         let mut inner = self
             .inner
             .lock()
             .map_err(|e| StoreError::CacheError(e.to_string()))?;
-        inner.set_sync_tiles(on);
+        inner.set_tile_sync(mode);
         Ok(())
     }
 

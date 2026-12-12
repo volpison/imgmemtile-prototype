@@ -64,7 +64,7 @@ Finish and test each step before starting the next.
 - [x] Peak memory of the whole program: 75 to 78.5 MiB on Linux with a 64 MiB cache (not measured on Windows)
 - [x] Compare tile sizes 128, 256 and 512 (four runs: an HDD twice and two SSDs)
 - [ ] Try one compression method and record size and speed
-- [x] Write RESULTS.md: hardware, build mode, settings, numbers, decision (flushing at save time, compression and Windows memory still to do)
+- [x] Write RESULTS.md: hardware, build mode, settings, numbers, decision (compression and Windows memory still to do)
 
 ## What it is not
 - No window, pen input, real brush, layers or adjustments

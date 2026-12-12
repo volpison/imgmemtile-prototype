@@ -9,7 +9,7 @@
 //! no limit of its own yet.
 
 use crate::error::StoreError;
-use crate::store::{StoreConfig, TileStore};
+use crate::store::{StoreConfig, TileStore, TileSync};
 use crate::tile::{Tile, TileId};
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -64,8 +64,8 @@ pub struct Options {
     pub verify: u32,
     pub keep: bool,
     pub skip_reload: bool,
-    /// Flush every tile file to disk as it is written (`sync_all`).
-    pub sync_tiles: bool,
+    /// When tile files are flushed to disk (`sync_all`).
+    pub tile_sync: TileSync,
 }
 
 impl Default for Options {
@@ -83,7 +83,7 @@ impl Default for Options {
             verify: 2000,
             keep: false,
             skip_reload: false,
-            sync_tiles: false,
+            tile_sync: TileSync::Off,
         }
     }
 }
@@ -111,8 +111,10 @@ Usage: measure [options]
   --verify N          pixels to check at the end           (default 2000)
   --seed N            starts the pseudo-random strokes     (default 1)
   --keep              do not remove the tile folder at the end
-  --sync-tiles        flush every tile file to disk as it is written (slower, safer);
-                      run once with and once without it to see what it costs
+  --sync-tiles        flush every tile file to disk as it is written (slow, safer)
+  --sync-at-save      flush the tile files all together when the image is saved, before
+                      the history file is written (needs the save, so not with --skip-reload)
+                      Run with and without these options to see what they cost.
   --skip-reload       do not save, close and reopen the image
   --help              show this text
 
@@ -159,6 +161,7 @@ fn parse_u32(flag: &str, text: &str) -> Result<u32, String> {
 
 pub fn parse_args(args: &[String]) -> Result<Command, String> {
     let mut options = Options::default();
+    let mut sync_flags = 0;
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
@@ -180,11 +183,32 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
             Ok(v.clone())
         };
 
+        // Options that take no value refuse one, so `--keep=false` is not read as `--keep`.
+        if inline.is_some()
+            && matches!(
+                flag,
+                "--help" | "--keep" | "--skip-reload" | "--sync-tiles" | "--sync-at-save"
+            )
+        {
+            return Err(format!("{flag} takes no value. Run with --help."));
+        }
         match flag {
             "--help" | "-h" => return Ok(Command::Help),
             "--keep" => options.keep = true,
             "--skip-reload" => options.skip_reload = true,
-            "--sync-tiles" => options.sync_tiles = true,
+            "--sync-tiles" | "--sync-at-save" => {
+                sync_flags += 1;
+                if sync_flags > 1 {
+                    return Err(
+                        "Use only one of --sync-tiles and --sync-at-save, once.".to_string()
+                    );
+                }
+                options.tile_sync = if flag == "--sync-tiles" {
+                    TileSync::EveryTile
+                } else {
+                    TileSync::AtSave
+                };
+            }
             "--size" => options.size = parse_u32(flag, &value(flag)?)?,
             "--ram" => options.ram_bytes = parse_size(&value(flag)?)?,
             "--disk-limit" => options.disk_limit = parse_size(&value(flag)?)?,
@@ -211,6 +235,12 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
 impl Options {
     /// Refuse settings that make no sense, with a message that says what to change.
     pub fn check(&self) -> Result<(), String> {
+        if self.tile_sync == TileSync::AtSave && self.skip_reload {
+            return Err(
+                "--sync-at-save needs the save, so it cannot be used with --skip-reload."
+                    .to_string(),
+            );
+        }
         if !self.dir.is_absolute() {
             return Err(format!(
                 "--dir must be a full path, for example D:\\bench or /mnt/disk/bench. \
@@ -569,7 +599,7 @@ fn run_one(
         ram_budget_bytes: options.ram_bytes as usize,
     };
     let store = TileStore::new(config.clone(), tile).map_err(describe)?;
-    store.set_sync_tiles(options.sync_tiles).map_err(describe)?;
+    store.set_tile_sync(options.tile_sync).map_err(describe)?;
 
     let mut run = TileRun {
         tile_size: tile,
@@ -694,7 +724,7 @@ fn run_one(
         let started = Instant::now();
         let reopened = TileStore::open(config).map_err(describe)?;
         reopened
-            .set_sync_tiles(options.sync_tiles)
+            .set_tile_sync(options.tile_sync)
             .map_err(describe)?;
         run.open_secs = Some(started.elapsed().as_secs_f64());
 
@@ -827,10 +857,10 @@ pub fn render_markdown(options: &Options, results: &Results) -> String {
     let _ = writeln!(
         out,
         "| Tile files flushed to disk (`sync_all`) | {} |",
-        if options.sync_tiles {
-            "yes, every tile file"
-        } else {
-            "no"
+        match options.tile_sync {
+            TileSync::Off => "no",
+            TileSync::EveryTile => "yes, every tile file as it is written",
+            TileSync::AtSave => "yes, all together when saving",
         }
     );
     let _ = writeln!(
@@ -1162,9 +1192,37 @@ mod tests {
     }
 
     #[test]
-    fn sync_tiles_is_off_unless_asked_for() {
-        assert!(!parsed(&[]).unwrap().sync_tiles);
-        assert!(parsed(&["--sync-tiles"]).unwrap().sync_tiles);
+    fn flushing_is_off_unless_asked_for() {
+        assert_eq!(parsed(&[]).unwrap().tile_sync, TileSync::Off);
+        assert_eq!(
+            parsed(&["--sync-tiles"]).unwrap().tile_sync,
+            TileSync::EveryTile
+        );
+        assert_eq!(
+            parsed(&["--sync-at-save"]).unwrap().tile_sync,
+            TileSync::AtSave
+        );
+    }
+
+    #[test]
+    fn the_two_ways_of_flushing_cannot_be_mixed_and_flushing_at_save_needs_the_save() {
+        let both = parsed(&["--sync-tiles", "--sync-at-save"]).unwrap_err();
+        assert!(both.contains("only one"), "{both}");
+        // The same two options written in other ways are caught as well.
+        for list in [
+            ["--sync-tiles=true", "--sync-at-save"],
+            ["--sync-at-save", "--sync-tiles"],
+            ["--sync-tiles", "--sync-tiles"],
+        ] {
+            assert!(parsed(&list).is_err(), "{list:?}");
+        }
+        for flag in ["--sync-tiles", "--sync-at-save", "--keep", "--skip-reload"] {
+            let text = format!("{flag}=false");
+            let message = parsed(&[&text]).unwrap_err();
+            assert!(message.contains("takes no value"), "{text}: {message}");
+        }
+        let skipped = parsed(&["--sync-at-save", "--skip-reload"]).unwrap_err();
+        assert!(skipped.contains("needs the save"), "{skipped}");
     }
 
     #[test]
@@ -1356,7 +1414,7 @@ mod tests {
     fn a_run_that_flushes_every_tile_checks_out_and_says_so() {
         let options = Options {
             skip_reload: true,
-            sync_tiles: true,
+            tile_sync: TileSync::EveryTile,
             ..small("measure-sync")
         };
         let results = run(&options, &mut |_| {}).unwrap();
@@ -1365,7 +1423,7 @@ mod tests {
             "{:?}",
             results.runs[0].verification.first_problem
         );
-        assert!(render_markdown(&options, &results).contains("yes, every tile file"));
+        assert!(render_markdown(&options, &results).contains("every tile file as it is written"));
         let _ = std::fs::remove_dir_all(&options.dir);
     }
 

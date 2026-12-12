@@ -19,7 +19,7 @@ cargo run --release --bin measure -- --size 16384 --ram 64MiB --dir D:\bench --d
 cargo run --release --bin measure -- --size 16384 --ram 64MiB --dir "$HOME/bench" --disk-limit 4GiB --tile 128,256,512
 ```
 
-To see what flushing tile files costs, run the same command twice, once without and once with `--sync-tiles`, on the same drive. The report says in its settings table whether tile files were flushed.
+To see what flushing tile files costs, run the same command without a flushing option, with `--sync-tiles` (flush each tile file as it is written) and with `--sync-at-save` (flush the files written since the last save, all together, just before the history file is written), on the same drive. The report says in its settings table which way tile files were flushed, and its save time includes the flushing for `--sync-at-save`. The two options cannot be mixed, and `--sync-at-save` cannot be used with `--skip-reload`.
 
 The first example is for Windows, the second for Linux and macOS (`$HOME/bench` is under your home folder; use any other folder you can write to). A path that is not absolute on the system you run on is refused.
 

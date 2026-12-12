@@ -88,6 +88,33 @@ Whole-program memory, which only Linux reports, peaked at 75 to 78.5 MiB in ever
 - **The file system matters.** The same workload took 2.0 to 2.4 s on btrfs and 8 to 14 s on NTFS (on Linux), and 8 to 12 s on NTFS on Windows, so roughly four to six times longer on NTFS in both cases.
 - **Tile size 128 against 256 gave no consistent winner on Linux.** Without flushing, 128 was faster on SSD 1 (1.2 times) and SSD 2 (1.6 times) and mixed on the HDD. With flushing, 256 was faster on the HDD (1.5 times) and on SSD 1 (1.2 times) and 128 on SSD 2 (1.3 times). On Windows 256 won all four runs. The ranking depends on the operating system and the file system.
 
+## Flushing at save time
+
+`--sync-at-save` flushes the tile files written since the last save, all together, just before the history file is written. Here the whole test saves once, so the save has to flush all 2,586 tile files. Tile size 256, same workload, runs in order. "Total" is the time for 1,000 strokes plus the save, as an approximation of the whole cost (the branches' painting is not in these numbers). Per-file cost is the extra time divided by the 2,586 files.
+
+| Tile 256 | | no flushing | every tile (`--sync-tiles`) | at save (`--sync-at-save`) |
+|---|---|---|---|---|
+| Linux HDD (NTFS) | 1,000 strokes | 13.0 s, 13.3 s | 211 s | 12.8 s, 13.1 s |
+| | save | 11.0 s, 10.3 s | 181 ms | 11.8 s, 10.6 s |
+| Linux SSD 1 (btrfs) | 1,000 strokes | 2.4 s | 7.2 s | 2.4 s, 2.4 s |
+| | save | 50 ms | 15 to 18 ms | 5.6 s, 5.6 s |
+| Linux SSD 2 (NTFS) | 1,000 strokes | 13.9 s, 12.8 s | 19.3 s, 19.0 s | 12.5 s, 12.2 s |
+| | save | 757 ms, 708 ms | 74 ms, 51 ms | 1.8 s, 795 ms |
+| Windows HDD (D:) | 1,000 strokes | 12.2 s, 11.4 s | not measured | 10.0 s, 8.6 s, 9.4 s |
+| | save | 145 ms, 844 ms | not measured | 41.4 s, 41.5 s, 39.9 s |
+| Windows SSD 1 (C:) | 1,000 strokes | 12.5 s | not measured | 9.6 s, 8.9 s |
+| | save | 51 ms | not measured | 4.0 s, 4.6 s |
+| Windows SSD 2 (E:) | 1,000 strokes | 9.6 s | 11.4 s, 11.7 s | 9.0 s, 8.1 s |
+| | save | 19 ms | 10 ms, 11 ms | 7.5 s, 7.1 s |
+
+Every run had 0 wrong pixels, and `cargo test` passed on Linux with the new tests (CI also passed it on Windows).
+
+- **Painting with `--sync-at-save` is as fast as with no flushing everywhere.** The cost is all in the save.
+- **On Linux with NTFS, flushing at save is nearly free.** The total was 24.6 s and 23.7 s on the HDD against 24.0 s and 23.6 s with no flushing, and 14.3 s and 13.0 s on SSD 2 against 14.7 s and 13.5 s. Without flushing, the save there was already slow (10 to 11 s on the HDD), so the save seems to have waited for the earlier writes anyway. Flushing every tile instead made the HDD run about nine times longer and SSD 2 about 1.4 times.
+- **On Linux with btrfs, flushing at save only moves the cost.** The save took 5.6 s (about 2.2 ms for each of the 2,586 files), and the total was 8.0 s against 7.2 s for every tile and 2.5 s for no flushing.
+- **On Windows, flushing at save was not the cheaper way.** The save without flushing is short (19 to 844 ms), and flushing at save added 4 to 4.6 s on SSD 1, 7.1 to 7.5 s on SSD 2 and about 40 s on the HDD, which is about 1.6, 2.8 and 15.5 ms per file. On SSD 2, flushing every tile added only about 2 s to the painting of `master` (the branches' tiles are not counted), less than the 7 s of the save. I did not profile why. Flushing every tile on the Windows HDD and SSD 1 was not measured. The run that was named "HDD" for `--sync-tiles` was made on drive E:, which is SSD 2.
+- **What this means in use.** In the test, one save flushes every tile of 1,500 strokes (1,000 on `master` and five branches of 100). A real save only flushes the tiles written since the previous save: about 170 files for 100 strokes of this size, which is about 0.5 s on the SSDs and about 2.7 s on the Windows HDD at the per-file costs above. That is a short pause for a save of this size. Today the pause blocks painting: `save` holds the store's lock while it flushes, and painting needs the same lock. Running the save on another thread would not remove the pause by itself; that needs a change in how the store is locked (see the decision below).
+
 ## What the numbers say
 
 - **The RAM budget holds.** The cache filled to 64 MiB and stayed there while a 1 GiB image was painted, and all pixels were right. The 64 MiB is the cache only. The whole program peaked at 75 to 78.5 MiB on Linux (not measured on Windows).
@@ -104,14 +131,14 @@ Whole-program memory, which only Linux reports, peaked at 75 to 78.5 MiB in ever
 
 Keep **256** as the default tile size, but treat the choice as open. On Windows it beat 128 in all four runs and its disk cost is moderate (0.6 times the raw image with five branches). On Linux there was no consistent winner (see above), and **128** uses 2.8 times less disk. With flushing on, the cost follows the number of files, which favours 256 (fewer files) on the drives where it mattered most. **512** is out for this workload: three times the disk of 256, slow reads, and slowest on the HDD.
 
-**Flushing every tile file stays off by default.** On an SSD it costs about 3 ms per tile file (a stroke that touches three tiles waits about 8 to 10 ms), and on this HDD about 120 ms per file (a stroke would wait several hundred milliseconds), so it is too slow to do on every commit on a hard disk. The cost is smaller if it is paid less often. The saved image only refers to tile files through the history file, and a crash opens the last saved history, so tile files only have to be on disk before a save, not at every commit. The next measurement is to flush the tile files written since the last save as part of the save, and to compare that with the per-file flush. That is not built yet.
+**Flushing stays off by default.** Flushing every tile file costs about 3 ms per file on an SSD and about 120 ms on the Linux HDD, so it is too slow to do on every commit. Flushing at save time (`TileSync::AtSave`) is now built and measured. It is free on Linux with NTFS, only moves the cost to the save on btrfs, and is not cheaper than flushing every tile on the one Windows drive where both were measured. So it is an option and not a clear default. The cost is a pause at each save of about 3 ms per file written since the previous save (about 15 ms on the Windows HDD). In the store as it is, `save` holds the lock that painting needs, so that pause blocks painting even if `save` is called from another thread. To flush without blocking painting, the store would first have to be changed so that the flush happens outside the lock: take the list of tile files under the lock, flush them without it, then take the lock again to write the history file. That change is not made yet. The history file then never names a tile that is not on disk, and a crash opens the last saved history. A power cut can still lose the work since the last save, and the folder is not synced.
 
 ## What these numbers do not tell
 
 - **The workload is small.** Real brush strokes are larger, longer and often use soft edges, so they touch more tiles. Expect real disk use to be higher. Also only about 15% of the 128 pixel tiles in the image were ever touched.
 - **One computer, a few runs.** Three drives and two operating systems on one computer, with large run-to-run noise. The HDD with flushing was run once, because it took several minutes. Times from a different processor or a different disk could rank the tile sizes differently.
 - **Memory of the whole program is not measured on Windows.** It was measured on Linux only (75 to 78.5 MiB).
-- **Flushing was measured on Linux only.** The `--sync-tiles` runs were made on Linux; Windows was not measured. Flushing the tile files at save time instead of at every commit was not measured either.
+- **Flushing was not measured everywhere.** Flushing every tile on Windows was measured only on SSD 2, and flushing at save only for one save of all files at the end. Flushing outside the lock, in a background thread, or in several threads at once was not tried.
 - **Compression was not tried.** It needs a crate (for example flate2 or zstd) and is a separate step.
 - **The check is a sample.** About one painted pixel in 64 is remembered, and at most 2,000 of those are checked per branch, so most painted pixels are never compared.
 - **No power-cut or full-disk tests.** The tool stops at its own disk limit, which was not reached.
