@@ -27,6 +27,13 @@ The tool paints strokes on a large image with a small RAM budget, makes branches
 
 The disk limit belongs to the test: it counts the tile bytes it has written and checks the count after each whole stroke, so it is an estimate and not a cap: the tool can write up to one stroke more than the limit before it stops (with very big tiles, several megabytes). The store has no limit of its own yet. The report does not print the folder path, only a plain drive letter on Windows (a network share is not shown either), so it can be pasted into the repository. Each tile size may be listed only once. The report shows memory of the whole program only on Linux.
 
+### Soft brush and bigger strokes
+
+By default the test paints small strokes (20 dabs of radius 10 pixels) with solid colour, so the first measurements stay comparable. Two things can be changed:
+
+- `--brush soft` gives the dabs soft edges, grain in opacity and colour, and build-up where they overlap. The strokes touch the same tiles as with the hard brush, so **the disk use of the uncompressed tiles does not change**. It matters for compression: solid colour compresses far better than real painting, so a compression test must use `--brush soft`. The pixels are written over what was there, not blended with it, which is a simplification.
+- `--radius N` and `--dabs N` make a stroke wider or longer. A bigger stroke touches more tiles, and **that is what costs disk**. In a small test in the sandbox (a 4096 x 4096 image, tile 256, 100 strokes), radius 40 with 60 dabs used about 4.5 times the disk of the default stroke (208 MiB against 46 MiB). This is not a measurement on your hardware, and the real cost per stroke in an editor depends on how people paint.
+
 ## Test files
 
 - `src/measure.rs` (unit tests): reading sizes and options, refusing bad settings, strokes that repeat exactly for one seed, a small run with the report, the disk limit, and a folder that cannot be used. The run with a reload has a name starting with `json_`.
