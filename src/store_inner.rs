@@ -4,7 +4,7 @@
 use crate::error::StoreError;
 use crate::history::HistoryTree;
 use crate::manifest::{counter_of, load_manifest, parse_tile_id, save_manifest, Manifest};
-use crate::store::StoreConfig;
+use crate::store::{StoreConfig, TileSync};
 use crate::store_cache::TileCache;
 use crate::tile::{Tile, TileId};
 use std::collections::{BTreeMap, HashMap};
@@ -32,8 +32,10 @@ pub struct StoreInner {
     next_tile_id: u64,
     /// Fields of the history file that this version does not know, written back on save.
     manifest_extra: BTreeMap<String, serde_json::Value>,
-    /// Flush each tile file to disk (`sync_all`) before it is renamed into place. Off by default.
-    sync_tiles: bool,
+    /// When tile files are flushed to disk (`sync_all`). Off by default.
+    tile_sync: TileSync,
+    /// Tile files written since the last save that still have to be flushed (`TileSync::AtSave`).
+    unsynced: Vec<TileId>,
 }
 
 impl Drop for StoreInner {
@@ -74,7 +76,8 @@ impl StoreInner {
             disk_path,
             tile_table: HashMap::new(),
             cache: TileCache::new(ram_budget),
-            sync_tiles: false,
+            tile_sync: TileSync::Off,
+            unsynced: Vec::new(),
             history,
             current_branch: "master".to_string(),
             tile_size,
@@ -126,7 +129,8 @@ impl StoreInner {
                 disk_path,
                 tile_table: HashMap::new(),
                 cache: TileCache::new(config.ram_budget_bytes),
-                sync_tiles: false,
+                tile_sync: TileSync::Off,
+                unsynced: Vec::new(),
                 history,
                 current_branch: manifest.current_branch,
                 tile_size: manifest.tile_size,
@@ -142,7 +146,9 @@ impl StoreInner {
         }
     }
 
-    fn write_manifest(&self) -> Result<(), StoreError> {
+    fn write_manifest(&mut self) -> Result<(), StoreError> {
+        // Tile files first, so the history file never names a tile that is not on disk.
+        self.sync_waiting_tiles()?;
         let manifest = Manifest::capture(
             &self.history,
             &self.current_branch,
@@ -155,7 +161,7 @@ impl StoreInner {
 
     /// Save the history, so the image can be opened again. Edits that are not committed yet
     /// are not part of it, so they must be committed or discarded first.
-    pub fn save(&self) -> Result<(), StoreError> {
+    pub fn save(&mut self) -> Result<(), StoreError> {
         self.ensure_no_pending()?;
         self.write_manifest()
     }
@@ -323,12 +329,28 @@ impl StoreInner {
         Ok(tile)
     }
 
-    /// Turn flushing of tile files on or off (see `TileStore::set_sync_tiles`).
-    pub fn set_sync_tiles(&mut self, on: bool) {
-        self.sync_tiles = on;
+    /// Choose when tile files are flushed (see `TileStore::set_tile_sync`).
+    pub fn set_tile_sync(&mut self, mode: TileSync) {
+        self.tile_sync = mode;
     }
 
-    fn persist_tile(&self, id: &TileId, data: &[u8]) -> Result<(), StoreError> {
+    /// Flush the tile files that were written since the last save. A file that is gone (purge
+    /// removed it) is skipped. On an error the list is kept, so the next save tries again.
+    fn sync_waiting_tiles(&mut self) -> Result<(), StoreError> {
+        for id in &self.unsynced {
+            let path = self.disk_path.join(format!("{}.bin", id));
+            // Write access is needed to flush a file on Windows.
+            match fs::OpenOptions::new().write(true).open(&path) {
+                Ok(file) => file.sync_all()?,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(StoreError::IoError(e)),
+            }
+        }
+        self.unsynced.clear();
+        Ok(())
+    }
+
+    fn persist_tile(&mut self, id: &TileId, data: &[u8]) -> Result<(), StoreError> {
         let temp_path = self.disk_path.join(format!(".tmp_{}.bin", id));
         let final_path = self.disk_path.join(format!("{}.bin", id));
 
@@ -336,7 +358,7 @@ impl StoreInner {
             let mut file = fs::File::create(&temp_path)?;
             file.write_all(data)?;
             file.flush()?;
-            if self.sync_tiles {
+            if self.tile_sync == TileSync::EveryTile {
                 // Without this a power cut can leave a tile file that is empty or cut off.
                 file.sync_all()?;
             }
@@ -350,6 +372,9 @@ impl StoreInner {
             return Err(StoreError::IoError(e));
         }
 
+        if self.tile_sync == TileSync::AtSave {
+            self.unsynced.push(*id);
+        }
         Ok(())
     }
 

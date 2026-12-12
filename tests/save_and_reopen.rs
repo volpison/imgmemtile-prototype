@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use tile_undo::store::{StoreConfig, TileStore};
+use tile_undo::store::{StoreConfig, TileStore, TileSync};
 use tile_undo::tile::TileId;
 
 const SIZE: u32 = 32;
@@ -490,4 +490,42 @@ fn a_tile_file_with_the_highest_counter_stops_opening_and_releases_the_folder() 
     // The folder is free again once the stray file is gone.
     std::fs::remove_file(&stray).unwrap();
     dir.open(1 << 20);
+}
+
+#[test]
+fn flushing_at_save_gives_the_same_reopened_image() {
+    for (name, mode) in [
+        ("sync-at-save", TileSync::AtSave),
+        ("sync-every-tile", TileSync::EveryTile),
+    ] {
+        let dir = TestDir::new(name);
+        let work = {
+            let store = dir.store(8 * TILE_BYTES);
+            store.set_tile_sync(mode).unwrap();
+            let work = make_work(&store);
+            store.save().unwrap();
+            // A second save has nothing left to flush and must still work.
+            store.save().unwrap();
+            work
+        };
+
+        let store = dir.open(8 * TILE_BYTES);
+        assert_shows(&store, &work.feature, name);
+        check_all_branches(&store, &work, name);
+    }
+}
+
+#[test]
+fn a_tile_file_that_is_gone_does_not_stop_a_save_that_flushes_at_save() {
+    let dir = TestDir::new("sync-at-save-gone");
+    let store = dir.store(8 * TILE_BYTES);
+    store.set_tile_sync(TileSync::AtSave).unwrap();
+
+    let changes = store.write_pixel(0, 0, RED).unwrap();
+    store.commit_changes(&changes).unwrap();
+    // The tile file disappears before the save flushes it (a purge can do this).
+    for id in changes.values() {
+        std::fs::remove_file(dir.0.join(format!("{id}.bin"))).unwrap();
+    }
+    store.save().unwrap();
 }
