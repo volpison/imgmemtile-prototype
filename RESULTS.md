@@ -2,7 +2,7 @@
 
 Question: can an image bigger than the RAM budget be edited, and can history branches be kept at a reasonable disk cost?
 
-Short answer: yes, but the disk cost depends strongly on how big the strokes are. A 1 GiB image was painted with a 64 MiB cache, and every checked pixel was right after reopening and after purge. With small strokes (radius 10), 1,000 strokes plus five branches cost 0.6 times the raw image on disk with 256 pixel tiles. With stroke sizes closer to real painting (radius 40, soft brush) the history costs about 2.2 MiB per stroke, so 1,000 strokes would already be about twice the raw image, before any branches, unless it is compressed or pruned. The workload is still synthetic, so read the numbers as an early measurement, not a final one. The same run was repeated on a hard disk (twice) and on two SSDs; disk use and correctness were identical every time, and the speed differences between tile sizes are described below (see also "What these numbers do not tell").
+Short answer: yes, but the disk cost depends strongly on how big the strokes are. A 1 GiB image was painted with a 64 MiB cache, and every checked pixel was right after reopening and after purge. With small strokes (radius 10), 1,000 strokes plus five branches cost 0.6 times the raw image on disk with 256 pixel tiles. With stroke sizes closer to real painting (radius 40, soft brush) the history costs about 2.2 MiB per stroke, so 1,000 strokes would already be about twice the raw image, before any branches, unless it is compressed or pruned. The workload is still synthetic, so read the numbers as an early measurement, not a final one. The small-stroke tile-size comparison was repeated on a hard disk (twice) and on two SSDs; disk use and correctness were identical every time, and the speed differences between tile sizes are described below (see also "What these numbers do not tell").
 
 ## How it was run
 
@@ -132,9 +132,28 @@ The tool can now paint bigger strokes (`--radius 40 --dabs 60`, against 10 and 2
 
 (Each cell shows the time for 300 strokes, the save and a random pixel read.)
 
-- **Painting is mostly limited by the processor here.** A stroke took about 60 to 145 ms. The same 100 strokes took 4.8 s on a fast disk in the sandbox, against 6.4 s on the btrfs SSD, 10 to 13 s on the other SSDs and 12 to 13 s on the HDDs. Each pixel is written with its own call; this is a known weak spot, not measured on its own.
+- **Painting may be limited by the processor here (a hypothesis, not profiled).** A stroke took about 60 to 145 ms. The same 100 strokes took 4.8 s on a fast disk in the sandbox, against 6.4 s on the btrfs SSD, 10 to 13 s on the other SSDs and 12 to 13 s on the HDDs. Each pixel is written with its own call; this is a known weak spot, not measured on its own.
 - **Whole-program memory on Linux was 149 MiB** with the 64 MiB cache. The number includes the test's own bookkeeping, which keeps a sample of every painted pixel for the check (and a copy of it for each branch), so it is an upper bound for the store and not what the store uses. With the small strokes it was 75 to 78.5 MiB.
-- **What it means.** With realistic stroke sizes, uncompressed history costs real disk, roughly 2 MiB for every stroke, because a stroke rewrites about 8 or 9 tiles of 256 x 256 pixels while painting far fewer pixels. Compression and smaller tiles both attack this. Tile sizes 64 and 128 were not measured with these strokes; with the small strokes 128 used 2.8 times less disk than 256.
+- **What it means.** With realistic stroke sizes, uncompressed history costs real disk, roughly 2 MiB for every stroke, because a stroke rewrites about 8 or 9 tiles of 256 x 256 pixels while painting far fewer pixels. Compression and smaller tiles both attack this. Tile sizes 64 and 128 were measured with these strokes in the next section.
+
+### Tile sizes 64, 128 and 256 with the bigger strokes
+
+One run on Windows with SSD 2, same strokes (radius 40, 60 dabs, soft), 300 strokes on `master` and 3 branches of 50. No flushing. 0 wrong pixels in every case; the disk limit was not reached.
+
+| | 64 | 128 | 256 |
+|---|---|---|---|
+| Tile file size | 16 KiB | 64 KiB | 256 KiB |
+| Disk after 100 strokes | 92.2 MiB (5,888 tiles) | 133.7 MiB (2,139) | 224.0 MiB (896) |
+| Disk after 300 strokes | 272.7 MiB (17,425 tiles) | 397.1 MiB (6,351) | 659.6 MiB (2,638) |
+| Time for 300 strokes | 84.4 s | 44.3 s | 30.8 s |
+| Disk added by branches | 132.8 MiB (about 0.9 MiB per stroke) | 190.4 MiB (1.3 MiB) | 315.5 MiB (2.1 MiB) |
+| Total before purge | 405.6 MiB in 25,911 files (0.4 times raw) | 587.5 MiB in 9,396 files (0.6) | 975.1 MiB in 3,900 files (1.0) |
+| Purge | 8,486 files, 1.7 s | 3,045 files, 586 ms | 1,262 files, 388 ms |
+
+- **Disk use follows tile size**: 256 used 1.66 times the disk of 128, and 128 used 1.46 times that of 64 (256 against 64: 2.4 times). Disk use is deterministic, so it is the same on other drives and systems.
+- **Time goes the other way**: 64 took 2.7 times as long as 256 and 128 took 1.44 times as long. Each extra tile file cost about 3.6 ms in this run, which fits a fixed cost per file (creating it and renaming it) on NTFS. This is one run, with noise of up to about 30% seen before, and it was not profiled, so the figures show direction, not exact cost.
+- **Saving, opening and reading did not depend on tile size** in a clear way (reads 224 to 262 µs).
+- **What it means.** There is a trade-off: smaller tiles save disk but cost time through the number of files (25,911 files at size 64). Packing many tiles into a few larger files would keep the small-tile disk saving without the per-file cost; this is an idea for the real editor and is not built or measured.
 
 ## What the numbers say
 
@@ -150,7 +169,7 @@ The tool can now paint bigger strokes (`--radius 40 --dabs 60`, against 10 and 2
 
 ## Decision
 
-Keep **256** as the default tile size, but treat the choice as open, and re-measure with the bigger strokes (see above), where the disk cost per stroke is much higher and smaller tiles may win clearly. On Windows it beat 128 in all four runs and its disk cost is moderate (0.6 times the raw image with five branches). On Linux there was no consistent winner (see above), and **128** uses 2.8 times less disk. With flushing on, the cost follows the number of files, which favours 256 (fewer files) on the drives where it mattered most. **512** is out for this workload: three times the disk of 256, slow reads, and slowest on the HDD.
+Keep **256** as the prototype's default tile size, but treat the choice as open. With the bigger strokes, 128 used 1.66 times less disk than 256 and 64 used 2.4 times less, while painting took 1.44 and 2.7 times longer on one Windows drive (one run); the cost is the number of files. The real editor should consider 128 together with packing tiles into larger files. On Windows it beat 128 in all four runs and its disk cost is moderate (0.6 times the raw image with five branches). On Linux there was no consistent winner (see above), and **128** uses 2.8 times less disk. With flushing on, the cost follows the number of files, which favours 256 (fewer files) on the drives where it mattered most. **512** is out for this workload: three times the disk of 256, slow reads, and slowest on the HDD.
 
 **Flushing stays off by default.** Flushing every tile file costs about 3 ms per file on an SSD and about 120 ms on the Linux HDD, so it is too slow to do on every commit. Flushing at save time (`TileSync::AtSave`) is now built and measured. It is free on Linux with NTFS, only moves the cost to the save on btrfs, and is not cheaper than flushing every tile on the one Windows drive where both were measured. So it is an option and not a clear default. The cost is a pause at each save of about 3 ms per file written since the previous save (about 15 ms on the Windows HDD). In the store as it is, `save` holds the lock that painting needs, so that pause blocks painting even if `save` is called from another thread. To flush without blocking painting, the store would first have to be changed so that the flush happens outside the lock: take the list of tile files under the lock, flush them without it, then take the lock again to write the history file. That change is not made yet. The history file then never names a tile that is not on disk, and a crash opens the last saved history. A power cut can still lose the work since the last save, and the folder is not synced.
 
@@ -162,4 +181,4 @@ Keep **256** as the default tile size, but treat the choice as open, and re-meas
 - **Flushing was not measured everywhere.** Flushing every tile on Windows was measured only on SSD 2, and flushing at save only for one save of all files at the end. Flushing outside the lock, in a background thread, or in several threads at once was not tried.
 - **Compression was not tried.** It needs a crate (for example flate2 or zstd) and is a separate step.
 - **The check is a sample.** About one painted pixel in 64 is remembered, and at most 2,000 of those are checked per branch, so most painted pixels are never compared.
-- **No power-cut or full-disk tests.** The tool stops at its own disk limit, which was not reached.
+- **No power-cut or full-disk tests.** The tool stops at its own 2 GiB disk limit. The completed runs stayed below it; the first 1,000-stroke attempt with big strokes reached it.
