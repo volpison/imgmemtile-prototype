@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Nick Volpison (aka Nelson Volpiano Neto) and contributors
 
+use crate::codec::Codec;
 use crate::error::StoreError;
 // HistoryTree is accessible via StoreInner, not directly in this module.
 use crate::tile::TileId;
@@ -88,6 +89,19 @@ impl TileStore {
             .lock()
             .map_err(|e| StoreError::CacheError(e.to_string()))?;
         inner.set_tile_sync(mode);
+        Ok(())
+    }
+
+    /// Choose how the pixels of tile files written from now on are stored: as they are
+    /// (`Codec::Raw`, the default) or run-length coded (`Codec::Rle`, smaller when a tile has
+    /// flat areas). Tiles in RAM stay uncompressed, and files already on disk are not changed.
+    /// Files with different methods can sit in one folder; each says how it was written.
+    pub fn set_tile_codec(&self, codec: Codec) -> Result<(), StoreError> {
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|e| StoreError::CacheError(e.to_string()))?;
+        inner.set_codec(codec);
         Ok(())
     }
 

@@ -2,7 +2,17 @@
 // SPDX-FileCopyrightText: 2026 Nick Volpison (aka Nelson Volpiano Neto) and contributors
 
 use std::fmt;
-// No imports needed — we only use crc32fast
+
+use crate::codec::{rle_decode, rle_encode, Codec};
+
+/// The first 8 bytes of a version 2 tile file.
+const MAGIC: &[u8; 8] = b"TILEUNDO";
+/// The tile file format this program writes. Version 1 (no magic, raw pixels only) is still read.
+const FORMAT_VERSION: u32 = 2;
+/// Bytes before the pixels in a version 2 file.
+const V2_HEADER: usize = 44;
+/// The most pixel bytes a tile file may claim (a 1024 x 1024 tile is 4 MiB).
+const MAX_TILE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// A tile identifier: 16 bytes, shown as 32 hex characters. The store hands them out from a
 /// counter, so two tiles never share one. All zeros means "no tile yet" and is never used.
@@ -63,20 +73,132 @@ impl Tile {
         self.data.len()
     }
 
-    /// Serialize tile to bytes: [16-byte id][32-bit width LE][32-bit height LE][pixel data][4-byte CRC32]
+    /// Serialize the tile with its pixels as they are (`Codec::Raw`). See `to_bytes_with`.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut buf = Vec::with_capacity(16 + 4 + 4 + self.data.len() + 4);
+        self.to_bytes_with(Codec::Raw)
+    }
+
+    /// Serialize the tile to the tile file layout (version 2, see `docs/technical/file-format.md`):
+    /// magic, format version, codec, tile ID, width, height, stored length, stored pixels,
+    /// CRC32 of the pixels. If the codec would not make the pixels smaller, they are stored
+    /// raw, and the header says so.
+    pub fn to_bytes_with(&self, codec: Codec) -> Vec<u8> {
+        let packed = match codec {
+            Codec::Raw => None,
+            Codec::Rle => Some(rle_encode(&self.data)).filter(|p| p.len() < self.data.len()),
+        };
+        let (used, payload): (Codec, &[u8]) = match &packed {
+            Some(p) => (Codec::Rle, p),
+            None => (Codec::Raw, &self.data),
+        };
+        let mut buf = Vec::with_capacity(V2_HEADER + payload.len() + 4);
+        buf.extend_from_slice(MAGIC);
+        buf.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+        buf.push(used.id());
+        buf.extend_from_slice(&[0, 0, 0]);
         buf.extend_from_slice(&self.id.0);
         buf.extend_from_slice(&self.width.to_le_bytes());
         buf.extend_from_slice(&self.height.to_le_bytes());
-        buf.extend_from_slice(&self.data);
+        buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        buf.extend_from_slice(payload);
         let crc = crc32fast::hash(&self.data);
         buf.extend_from_slice(&crc.to_le_bytes());
         buf
     }
 
-    /// Deserialize tile from bytes. Returns error if checksum fails or data is corrupt.
+    /// Deserialize a tile file. Reads version 2 and the older version 1 (raw pixels, no magic).
+    /// Returns an error if the file is damaged, or was written by a newer version.
     pub fn from_bytes(data: &[u8], expected_id: &TileId) -> Result<Self, String> {
+        // Version 1 files start with the tile ID, whose last 8 bytes are always zero. A
+        // version 2 file has a non-zero format version at that place.
+        if data.len() >= 16 && data[8..16].iter().any(|&b| b != 0) {
+            Self::from_bytes_v2(data, expected_id)
+        } else {
+            Self::from_bytes_v1(data, expected_id)
+        }
+    }
+
+    fn from_bytes_v2(data: &[u8], expected_id: &TileId) -> Result<Self, String> {
+        // Header, and the CRC at the end.
+        if data.len() < V2_HEADER + 4 {
+            return Err("data too short for tile".to_string());
+        }
+        if &data[..8] != MAGIC {
+            return Err("this is not a tile file of this program".to_string());
+        }
+        let version = u32::from_le_bytes([data[8], data[9], data[10], data[11]]);
+        if version > FORMAT_VERSION {
+            return Err(format!(
+                "this tile file has format version {version}, which is newer than this program understands ({FORMAT_VERSION}); use a newer version of the program"
+            ));
+        }
+        if version != FORMAT_VERSION || data[13..16] != [0, 0, 0] {
+            return Err("tile file header is damaged".to_string());
+        }
+        let codec = Codec::from_id(data[12]).ok_or_else(|| {
+            format!(
+                "this tile file uses storage method {}, which this program does not know; it may come from a newer version",
+                data[12]
+            )
+        })?;
+        if data[16..32] != expected_id.0 {
+            return Err("tile ID mismatch".to_string());
+        }
+        let width = u32::from_le_bytes([data[32], data[33], data[34], data[35]]);
+        let height = u32::from_le_bytes([data[36], data[37], data[38], data[39]]);
+        let stored_len = u32::from_le_bytes([data[40], data[41], data[42], data[43]]) as usize;
+        let content_end = data.len() - 4;
+        if V2_HEADER + stored_len != content_end {
+            return Err(format!(
+                "tile data length {} does not match the length in its header",
+                content_end - V2_HEADER
+            ));
+        }
+        let stored = &data[V2_HEADER..content_end];
+        let pixel_len = Self::pixel_len(width, height, "the size in its header")?;
+        let pixels = match codec {
+            Codec::Raw => {
+                if stored.len() != pixel_len {
+                    return Err(format!(
+                        "tile data length {} does not match the size in its header",
+                        stored.len()
+                    ));
+                }
+                stored.to_vec()
+            }
+            Codec::Rle => rle_decode(stored, pixel_len)?,
+        };
+        let stored_crc = u32::from_le_bytes([
+            data[content_end],
+            data[content_end + 1],
+            data[content_end + 2],
+            data[content_end + 3],
+        ]);
+        if stored_crc != crc32fast::hash(&pixels) {
+            return Err("CRC mismatch — tile data is corrupt".to_string());
+        }
+        Ok(Tile {
+            id: *expected_id,
+            x: 0,
+            y: 0,
+            width,
+            height,
+            data: pixels,
+        })
+    }
+
+    /// Bytes of pixels for a size from a header, without overflow. A damaged header can hold
+    /// huge sizes; asking for that much memory is refused.
+    fn pixel_len(width: u32, height: u32, what: &str) -> Result<usize, String> {
+        let bytes = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(4))
+            .filter(|&b| b <= MAX_TILE_BYTES)
+            .ok_or_else(|| format!("tile is too large for {what}"))?;
+        Ok(bytes as usize)
+    }
+
+    fn from_bytes_v1(data: &[u8], expected_id: &TileId) -> Result<Self, String> {
         // Minimum: 16 (id) + 4 (width) + 4 (height) + 4 (crc) = 28
         if data.len() < 28 {
             return Err("data too short for tile".to_string());
@@ -136,8 +258,8 @@ mod tests {
     fn a_damaged_size_in_the_header_is_an_error_not_a_crash() {
         let id = TileId([1u8; 16]);
         let mut bytes = Tile::new(id, 0, 0, 4, 4).to_bytes();
-        bytes[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
-        bytes[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes[36..40].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(Tile::from_bytes(&bytes, &id).is_err());
     }
 
@@ -178,8 +300,8 @@ mod tests {
         let id = TileId([0u8; 16]);
         let t = Tile::new(id, 0, 0, 4, 4);
         let mut bytes = t.to_bytes();
-        // Flip a byte in the pixel data (offset 24, first pixel byte).
-        bytes[24] ^= 0xff;
+        // Flip a byte in the pixel data (offset 44, first pixel byte).
+        bytes[44] ^= 0xff;
 
         let result = Tile::from_bytes(&bytes, &id);
         assert!(result.is_err());
@@ -191,5 +313,111 @@ mod tests {
         let id = TileId([0u8; 16]);
         let result = Tile::from_bytes(&[0; 10], &id);
         assert!(result.is_err());
+    }
+
+    /// A file as version 1 wrote it: ID, width, height, raw pixels, CRC32.
+    fn version_1_bytes(tile: &Tile) -> Vec<u8> {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&tile.id.0);
+        buf.extend_from_slice(&tile.width.to_le_bytes());
+        buf.extend_from_slice(&tile.height.to_le_bytes());
+        buf.extend_from_slice(&tile.data);
+        buf.extend_from_slice(&crc32fast::hash(&tile.data).to_le_bytes());
+        buf
+    }
+
+    fn counter_id(n: u8) -> TileId {
+        let mut id = [0u8; 16];
+        id[0] = n;
+        TileId(id)
+    }
+
+    fn painted(id: TileId) -> Tile {
+        let mut t = Tile::new(id, 0, 0, 16, 16);
+        for y in 0..8 {
+            for x in 0..8 {
+                t.set_pixel(x, y, [x as u8 * 30, y as u8 * 30, 9, 255]);
+            }
+        }
+        t
+    }
+
+    #[test]
+    fn a_version_1_file_is_still_read() {
+        let id = counter_id(5);
+        let t = painted(id);
+        let loaded = Tile::from_bytes(&version_1_bytes(&t), &id).unwrap();
+        assert_eq!(loaded.data, t.data);
+    }
+
+    #[test]
+    fn the_rle_codec_roundtrips_and_makes_a_painted_tile_smaller() {
+        let id = counter_id(6);
+        let t = painted(id);
+        let raw = t.to_bytes_with(Codec::Raw);
+        let packed = t.to_bytes_with(Codec::Rle);
+        assert!(packed.len() < raw.len());
+        assert_eq!(Tile::from_bytes(&packed, &id).unwrap().data, t.data);
+        assert_eq!(Tile::from_bytes(&raw, &id).unwrap().data, t.data);
+    }
+
+    #[test]
+    fn a_tile_that_does_not_shrink_is_stored_raw() {
+        let id = counter_id(7);
+        let mut t = Tile::new(id, 0, 0, 16, 16);
+        let mut x = 1u32;
+        for b in t.data.iter_mut() {
+            x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+            *b = (x >> 24) as u8;
+        }
+        let bytes = t.to_bytes_with(Codec::Rle);
+        assert_eq!(bytes.len(), t.to_bytes_with(Codec::Raw).len());
+        assert_eq!(bytes[12], Codec::Raw.id());
+        assert_eq!(Tile::from_bytes(&bytes, &id).unwrap().data, t.data);
+    }
+
+    #[test]
+    fn a_newer_format_version_is_refused_with_a_clear_message() {
+        let id = counter_id(8);
+        let mut bytes = painted(id).to_bytes();
+        bytes[8..12].copy_from_slice(&3u32.to_le_bytes());
+        let error = Tile::from_bytes(&bytes, &id).unwrap_err();
+        assert!(error.contains("newer"), "{error}");
+    }
+
+    #[test]
+    fn an_unknown_codec_is_refused_with_a_clear_message() {
+        let id = counter_id(9);
+        let mut bytes = painted(id).to_bytes();
+        bytes[12] = 77;
+        let error = Tile::from_bytes(&bytes, &id).unwrap_err();
+        assert!(error.contains("newer"), "{error}");
+    }
+
+    #[test]
+    fn a_damaged_compressed_tile_is_an_error() {
+        let id = counter_id(10);
+        let t = painted(id);
+        let good = t.to_bytes_with(Codec::Rle);
+        assert_eq!(good[12], Codec::Rle.id());
+        // A changed byte in the packed data: refused by the decoder or by the checksum.
+        let mut bad = good.clone();
+        bad[V2_HEADER + 1] ^= 0x5a;
+        assert!(Tile::from_bytes(&bad, &id).is_err());
+        // Cut off.
+        assert!(Tile::from_bytes(&good[..good.len() - 7], &id).is_err());
+        // A stored length that disagrees with the file.
+        let mut bad = good.clone();
+        bad[40] = bad[40].wrapping_add(1);
+        assert!(Tile::from_bytes(&bad, &id).is_err());
+    }
+
+    #[test]
+    fn a_header_that_claims_a_huge_tile_is_refused_without_allocating_it() {
+        let id = counter_id(11);
+        let mut bytes = painted(id).to_bytes_with(Codec::Rle);
+        bytes[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes[36..40].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(Tile::from_bytes(&bytes, &id).is_err());
     }
 }

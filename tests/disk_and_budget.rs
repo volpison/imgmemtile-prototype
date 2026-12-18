@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use tile_undo::codec::Codec;
 use tile_undo::store::{StoreConfig, TileStore};
 use tile_undo::tile::{Tile, TileId};
 
@@ -193,7 +194,7 @@ fn damaged_tile_is_reported(name: &str, damage: impl Fn(&mut Vec<u8>)) {
 
 #[test]
 fn a_changed_pixel_in_a_tile_file_is_reported() {
-    damaged_tile_is_reported("flip-pixel", |bytes| bytes[24] ^= 0x01);
+    damaged_tile_is_reported("flip-pixel", |bytes| bytes[44] ^= 0x01);
 }
 
 #[test]
@@ -217,13 +218,13 @@ fn an_empty_tile_file_is_reported() {
 #[test]
 fn a_tile_file_with_a_damaged_header_is_reported() {
     damaged_tile_is_reported("header", |bytes| {
-        bytes[16..24].copy_from_slice(&[0xFF; 8]);
+        bytes[32..40].copy_from_slice(&[0xFF; 8]);
     });
 }
 
 #[test]
 fn a_tile_file_with_another_tiles_id_is_reported() {
-    damaged_tile_is_reported("wrong-id", |bytes| bytes[0] ^= 0x80);
+    damaged_tile_is_reported("wrong-id", |bytes| bytes[16] ^= 0x80);
 }
 
 #[test]
@@ -259,4 +260,56 @@ fn flushing_every_tile_file_gives_the_same_pixels_and_leaves_no_temporary_files(
         .filter(|e| e.file_name().to_string_lossy().starts_with(".tmp_"))
         .count();
     assert_eq!(leftovers, 0, "temporary files were left behind");
+}
+
+/// The bytes of all tile files in a folder.
+fn tile_bytes_on_disk(dir: &TestDir) -> u64 {
+    std::fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|e| e.unwrap())
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".bin"))
+        .map(|e| e.metadata().unwrap().len())
+        .sum()
+}
+
+#[test]
+fn compressed_tile_files_give_the_same_pixels_and_take_less_disk() {
+    // A tiny budget, so the tiles are read back from the files.
+    let plain_dir = TestDir::new("codec-raw");
+    let plain = plain_dir.store(TILE_BYTES * 2);
+    let expected = paint_a_big_image(&plain);
+
+    let packed_dir = TestDir::new("codec-rle");
+    let packed = packed_dir.store(TILE_BYTES * 2);
+    packed.set_tile_codec(Codec::Rle).unwrap();
+    let again = paint_a_big_image(&packed);
+    assert_eq!(expected, again);
+
+    assert_same_pixels(&packed, &expected, "compressed, read back from disk");
+    assert!(
+        tile_bytes_on_disk(&packed_dir) < tile_bytes_on_disk(&plain_dir) / 2,
+        "{} against {}",
+        tile_bytes_on_disk(&packed_dir),
+        tile_bytes_on_disk(&plain_dir)
+    );
+}
+
+#[test]
+fn raw_and_compressed_files_can_sit_in_one_folder() {
+    let dir = TestDir::new("codec-mixed");
+    let store = dir.store(TILE_BYTES * 2);
+    let first = store.write_pixel(0, 0, RED).unwrap();
+    store.commit_changes(&first).unwrap();
+    store.set_tile_codec(Codec::Rle).unwrap();
+    for i in 1..5 {
+        let more = store.write_pixel(i * TILE, 0, GREEN).unwrap();
+        store.commit_changes(&more).unwrap();
+    }
+    store.set_tile_codec(Codec::Raw).unwrap();
+    let last = store.write_pixel(5 * TILE, 0, GREEN).unwrap();
+    store.commit_changes(&last).unwrap();
+    assert_eq!(store.read_pixel(0, 0).unwrap(), RED);
+    for i in 1..6 {
+        assert_eq!(store.read_pixel(i * TILE, 0).unwrap(), GREEN);
+    }
 }

@@ -5,6 +5,7 @@ All notable changes are listed here (Keep a Changelog, SemVer).
 ## [Unreleased]
 
 ### Added
+- Tile files can store their pixels run-length coded (`TileStore::set_tile_codec(Codec::Rle)`, `measure --codec rle`). Off by default. A tile that would not shrink is stored as it is.
 - `measure --brush soft`, `--radius` and `--dabs`: soft-edged, grainy strokes and a choice of stroke size, so that disk use and compression can be tested on something closer to real painting. The defaults are unchanged.
 - A third way to flush tile files: `TileStore::set_tile_sync(TileSync::AtSave)` flushes the files written since the last save as part of the save, before the history file is written (`measure --sync-at-save`). Off by default.
 - An option to flush every tile file to disk as it is written (`TileStore::set_sync_tiles`, and `measure --sync-tiles`), off by default, so that its cost can be measured.
@@ -21,6 +22,7 @@ All notable changes are listed here (Keep a Changelog, SemVer).
 - Tests for the RAM budget (same pixels with a small, a 64 MiB and no budget), failed writes, and missing or damaged tile files.
 
 ### Changed
+- Tile files have a new format (version 2: magic, format version, storage method, stored length). Files written by earlier versions are still read; a file from a newer version is refused with a clear message.
 - A new image cannot be started in a folder that already holds a saved image; open it instead.
 - Purge updates the saved history before it deletes tile files, so a crash cannot leave a history that names deleted tiles.
 - A branch cannot be created with an empty name.

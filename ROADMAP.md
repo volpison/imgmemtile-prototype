@@ -63,7 +63,7 @@ Finish and test each step before starting the next.
 - [x] Disk use after 100 and 1,000 strokes, reload time (see RESULTS.md)
 - [x] Peak memory of the whole program: 75 to 78.5 MiB on Linux with a 64 MiB cache (not measured on Windows)
 - [x] Compare tile sizes 128, 256 and 512 (four runs: an HDD twice and two SSDs)
-- [ ] Try one compression method and record size and speed
+- [ ] Try one compression method and record size and speed (run-length coding is built, `measure --codec rle`; the measurements and a better method, LZ4, are still to do)
 - [x] Write RESULTS.md: hardware, build mode, settings, numbers, decision (compression and Windows memory still to do)
 
 ## What it is not
