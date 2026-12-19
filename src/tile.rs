@@ -111,16 +111,31 @@ impl Tile {
     /// Deserialize a tile file. Reads version 2 and the older version 1 (raw pixels, no magic).
     /// Returns an error if the file is damaged, or was written by a newer version.
     pub fn from_bytes(data: &[u8], expected_id: &TileId) -> Result<Self, String> {
+        Self::from_bytes_sized(data, expected_id, None)
+    }
+
+    /// Like `from_bytes`, and with `Some((width, height))` a file of another size is refused as
+    /// soon as the header has been read, before any pixels are unpacked. The store uses this,
+    /// so a damaged or foreign file cannot make it unpack a huge tile only to refuse it.
+    pub fn from_bytes_sized(
+        data: &[u8],
+        expected_id: &TileId,
+        size: Option<(u32, u32)>,
+    ) -> Result<Self, String> {
         // A version 2 file starts with the magic. Anything else is read as version 1, which
         // starts with the tile ID (any ID that was valid then still reads).
         if data.len() >= MAGIC.len() && &data[..MAGIC.len()] == MAGIC {
-            Self::from_bytes_v2(data, expected_id)
+            Self::from_bytes_v2(data, expected_id, size)
         } else {
-            Self::from_bytes_v1(data, expected_id)
+            Self::from_bytes_v1(data, expected_id, size)
         }
     }
 
-    fn from_bytes_v2(data: &[u8], expected_id: &TileId) -> Result<Self, String> {
+    fn from_bytes_v2(
+        data: &[u8],
+        expected_id: &TileId,
+        size: Option<(u32, u32)>,
+    ) -> Result<Self, String> {
         // Header, and the CRC at the end.
         if data.len() < V2_HEADER + 4 {
             return Err("data too short for tile".to_string());
@@ -145,6 +160,7 @@ impl Tile {
         }
         let width = u32::from_le_bytes([data[32], data[33], data[34], data[35]]);
         let height = u32::from_le_bytes([data[36], data[37], data[38], data[39]]);
+        Self::check_size(width, height, size)?;
         let stored_len = u32::from_le_bytes([data[40], data[41], data[42], data[43]]) as usize;
         let content_end = data.len() - 4;
         if V2_HEADER + stored_len != content_end {
@@ -195,6 +211,15 @@ impl Tile {
         })
     }
 
+    fn check_size(width: u32, height: u32, size: Option<(u32, u32)>) -> Result<(), String> {
+        match size {
+            Some((w, h)) if (width, height) != (w, h) => Err(format!(
+                "it is {width} x {height} pixels, but this image uses {w} x {h}"
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// Bytes of pixels for a size from a header, without overflow.
     fn pixel_len(width: u32, height: u32) -> Result<usize, String> {
         u64::from(width)
@@ -204,7 +229,11 @@ impl Tile {
             .ok_or_else(|| "tile size in its header is too large".to_string())
     }
 
-    fn from_bytes_v1(data: &[u8], expected_id: &TileId) -> Result<Self, String> {
+    fn from_bytes_v1(
+        data: &[u8],
+        expected_id: &TileId,
+        size: Option<(u32, u32)>,
+    ) -> Result<Self, String> {
         // Minimum: 16 (id) + 4 (width) + 4 (height) + 4 (crc) = 28
         if data.len() < 28 {
             return Err("data too short for tile".to_string());
@@ -218,6 +247,7 @@ impl Tile {
 
         let width = u32::from_le_bytes([data[16], data[17], data[18], data[19]]);
         let height = u32::from_le_bytes([data[20], data[21], data[22], data[23]]);
+        Self::check_size(width, height, size)?;
 
         let content_end = data.len() - 4; // last 4 bytes are CRC
         let pixel_data = &data[24..content_end];
@@ -444,5 +474,23 @@ mod tests {
         bytes[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
         bytes[36..40].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(Tile::from_bytes(&bytes, &id).is_err());
+    }
+
+    #[test]
+    fn a_file_of_another_size_is_refused_before_unpacking() {
+        let id = counter_id(13);
+        let t = painted(id);
+        for codec in [Codec::Raw, Codec::Rle] {
+            let bytes = t.to_bytes_with(codec);
+            assert!(Tile::from_bytes_sized(&bytes, &id, Some((16, 16))).is_ok());
+            let error = Tile::from_bytes_sized(&bytes, &id, Some((32, 32))).unwrap_err();
+            assert!(error.contains("16 x 16"), "{error}");
+        }
+        // A small file that claims 32768 x 32768 pixels is refused by the size check, not
+        // by trying to unpack 4 GiB.
+        let mut bytes = t.to_bytes_with(Codec::Rle);
+        bytes[32..36].copy_from_slice(&32768u32.to_le_bytes());
+        bytes[36..40].copy_from_slice(&32768u32.to_le_bytes());
+        assert!(Tile::from_bytes_sized(&bytes, &id, Some((16, 16))).is_err());
     }
 }

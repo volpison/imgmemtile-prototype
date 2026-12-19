@@ -318,7 +318,9 @@ impl StoreInner {
 
         let data = fs::read(&tile_path).map_err(|e| StoreError::IoError(e))?;
 
-        let tile = Tile::from_bytes(&data, id)
+        // The size is checked from the header, before any pixels are unpacked.
+        let size = Some((self.tile_size, self.tile_size));
+        let tile = Tile::from_bytes_sized(&data, id, size)
             .map_err(|msg| StoreError::CorruptTile(format!("{} ({})", id, msg)))?;
         // A tile of another size would make pixel reads go outside it. The history file can
         // be edited or mixed up with another image's tiles, so check before using the tile.
