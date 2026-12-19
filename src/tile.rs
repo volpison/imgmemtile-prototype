@@ -110,6 +110,10 @@ impl Tile {
 
     /// Deserialize a tile file. Reads version 2 and the older version 1 (raw pixels, no magic).
     /// Returns an error if the file is damaged, or was written by a newer version.
+    ///
+    /// The size comes from the file itself. A run-length coded file can unpack to at most 104
+    /// times its own length, so the memory used is bounded by the file, but for bytes from an
+    /// untrusted source use `from_bytes_sized` with the size you expect.
     pub fn from_bytes(data: &[u8], expected_id: &TileId) -> Result<Self, String> {
         Self::from_bytes_sized(data, expected_id, None)
     }
@@ -163,7 +167,8 @@ impl Tile {
         Self::check_size(width, height, size)?;
         let stored_len = u32::from_le_bytes([data[40], data[41], data[42], data[43]]) as usize;
         let content_end = data.len() - 4;
-        if V2_HEADER + stored_len != content_end {
+        // `content_end` is at least `V2_HEADER` (checked above); no addition that could overflow.
+        if stored_len != content_end - V2_HEADER {
             return Err(format!(
                 "tile data length {} does not match the length in its header",
                 content_end - V2_HEADER
