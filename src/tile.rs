@@ -11,8 +11,10 @@ const MAGIC: &[u8; 8] = b"TILEUNDO";
 const FORMAT_VERSION: u32 = 2;
 /// Bytes before the pixels in a version 2 file.
 const V2_HEADER: usize = 44;
-/// The most pixel bytes a tile file may claim (a 1024 x 1024 tile is 4 MiB).
-const MAX_TILE_BYTES: u64 = 4 * 1024 * 1024;
+/// The most a run-length coded pixel can grow when unpacked: 5 stored bytes (control byte and
+/// pixel) give at most 129 pixels = 516 bytes. Used to refuse a header that claims far more
+/// pixels than the file can hold.
+const MAX_RLE_EXPANSION: usize = 104;
 
 /// A tile identifier: 16 bytes, shown as 32 hex characters. The store hands them out from a
 /// counter, so two tiles never share one. All zeros means "no tile yet" and is never used.
@@ -109,9 +111,9 @@ impl Tile {
     /// Deserialize a tile file. Reads version 2 and the older version 1 (raw pixels, no magic).
     /// Returns an error if the file is damaged, or was written by a newer version.
     pub fn from_bytes(data: &[u8], expected_id: &TileId) -> Result<Self, String> {
-        // Version 1 files start with the tile ID, whose last 8 bytes are always zero. A
-        // version 2 file has a non-zero format version at that place.
-        if data.len() >= 16 && data[8..16].iter().any(|&b| b != 0) {
+        // A version 2 file starts with the magic. Anything else is read as version 1, which
+        // starts with the tile ID (any ID that was valid then still reads).
+        if data.len() >= MAGIC.len() && &data[..MAGIC.len()] == MAGIC {
             Self::from_bytes_v2(data, expected_id)
         } else {
             Self::from_bytes_v1(data, expected_id)
@@ -122,9 +124,6 @@ impl Tile {
         // Header, and the CRC at the end.
         if data.len() < V2_HEADER + 4 {
             return Err("data too short for tile".to_string());
-        }
-        if &data[..8] != MAGIC {
-            return Err("this is not a tile file of this program".to_string());
         }
         let version = u32::from_le_bytes([data[8], data[9], data[10], data[11]]);
         if version > FORMAT_VERSION {
@@ -155,7 +154,16 @@ impl Tile {
             ));
         }
         let stored = &data[V2_HEADER..content_end];
-        let pixel_len = Self::pixel_len(width, height, "the size in its header")?;
+        let pixel_len = Self::pixel_len(width, height)?;
+        // The pixels cannot be more than the file can hold, so a damaged size cannot make the
+        // program ask for a huge amount of memory.
+        let most = match codec {
+            Codec::Raw => stored.len(),
+            Codec::Rle => stored.len().saturating_mul(MAX_RLE_EXPANSION),
+        };
+        if pixel_len > most {
+            return Err("tile size in its header does not fit the data in the file".to_string());
+        }
         let pixels = match codec {
             Codec::Raw => {
                 if stored.len() != pixel_len {
@@ -187,15 +195,13 @@ impl Tile {
         })
     }
 
-    /// Bytes of pixels for a size from a header, without overflow. A damaged header can hold
-    /// huge sizes; asking for that much memory is refused.
-    fn pixel_len(width: u32, height: u32, what: &str) -> Result<usize, String> {
-        let bytes = u64::from(width)
+    /// Bytes of pixels for a size from a header, without overflow.
+    fn pixel_len(width: u32, height: u32) -> Result<usize, String> {
+        u64::from(width)
             .checked_mul(u64::from(height))
             .and_then(|pixels| pixels.checked_mul(4))
-            .filter(|&b| b <= MAX_TILE_BYTES)
-            .ok_or_else(|| format!("tile is too large for {what}"))?;
-        Ok(bytes as usize)
+            .and_then(|bytes| usize::try_from(bytes).ok())
+            .ok_or_else(|| "tile size in its header is too large".to_string())
     }
 
     fn from_bytes_v1(data: &[u8], expected_id: &TileId) -> Result<Self, String> {
@@ -340,6 +346,25 @@ mod tests {
             }
         }
         t
+    }
+
+    #[test]
+    fn a_version_1_file_with_any_id_is_still_read() {
+        // An ID that does not end in zeros was valid in version 1 as well.
+        let id = TileId([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+        let t = painted(id);
+        let loaded = Tile::from_bytes(&version_1_bytes(&t), &id).unwrap();
+        assert_eq!(loaded.data, t.data);
+    }
+
+    #[test]
+    fn a_tile_larger_than_the_store_allows_still_roundtrips() {
+        let id = counter_id(12);
+        let t = Tile::new(id, 0, 0, 1025, 1025);
+        for codec in [Codec::Raw, Codec::Rle] {
+            let bytes = t.to_bytes_with(codec);
+            assert_eq!(Tile::from_bytes(&bytes, &id).unwrap().data, t.data);
+        }
     }
 
     #[test]

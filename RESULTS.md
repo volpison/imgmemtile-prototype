@@ -2,7 +2,7 @@
 
 Question: can an image bigger than the RAM budget be edited, and can history branches be kept at a reasonable disk cost?
 
-Short answer: yes, but the disk cost depends strongly on how big the strokes are. A 1 GiB image was painted with a 64 MiB cache, and every checked pixel was right after reopening and after purge. With small strokes (radius 10), 1,000 strokes plus five branches cost 0.6 times the raw image on disk with 256 pixel tiles. With stroke sizes closer to real painting (radius 40, soft brush) the history costs about 2.2 MiB per stroke, so 1,000 strokes would already be about twice the raw image, before any branches, unless it is compressed or pruned. The workload is still synthetic, so read the numbers as an early measurement, not a final one. The small-stroke tile-size comparison was repeated on a hard disk (twice) and on two SSDs; disk use and correctness were identical every time, and the speed differences between tile sizes are described below (see also "What these numbers do not tell").
+Short answer: yes, but the disk cost depends strongly on how big the strokes are. A 1 GiB image was painted with a 64 MiB cache, and every checked pixel was right after reopening and after purge. With small strokes (radius 10), 1,000 strokes plus five branches cost 0.6 times the raw image on disk with 256 pixel tiles. With stroke sizes closer to real painting (radius 40, soft brush) the history costs about 2.2 MiB per stroke, so 1,000 strokes would already be about twice the raw image, before any branches, unless it is compressed or pruned. Run-length coding of the tile files cut that cost about 3 times in one Windows run (see the section on it below), but on synthetic strokes on an empty image. The workload is still synthetic, so read the numbers as an early measurement, not a final one. The small-stroke tile-size comparison was repeated on a hard disk (twice) and on two SSDs; disk use and correctness were identical every time, and the speed differences between tile sizes are described below (see also "What these numbers do not tell").
 
 ## How it was run
 
@@ -155,6 +155,25 @@ One run on Windows with SSD 2, same strokes (radius 40, 60 dabs, soft), 300 stro
 - **Saving, opening and reading did not depend on tile size** in a clear way (reads 224 to 262 µs).
 - **What it means.** There is a trade-off: smaller tiles save disk but cost time through the number of files (25,911 files at size 64). Packing many tiles into a few larger files would keep the small-tile disk saving without the per-file cost; this is an idea for the real editor and is not built or measured.
 
+## Run-length coding of tile files
+
+The same big-stroke test as above (radius 40, 60 dabs, soft brush, 300 strokes plus 3 branches of 50, tile 256, no flushing), on Windows with SSD 2, with `--codec rle`. It was run twice; the disk numbers were identical, as expected, and the times differ by the usual noise. The "as they are" column is the earlier run of the same test without compression. 0 wrong pixels in every run, and the disk limit was not reached.
+
+| | As they are | Run-length coded |
+|---|---|---|
+| Disk after 100 strokes | 224.0 MiB | 69.8 MiB |
+| Disk after 300 strokes | 659.6 MiB | 222.9 MiB (3.0 times less) |
+| Time for 300 strokes | 30.8 s | 33.2 s and 30.8 s |
+| Branches: disk added | 315.5 MiB (2.1 MiB per stroke) | 127.7 MiB (872 KiB per stroke) |
+| Total before purge | 975.1 MiB (1.0 times raw) | 350.6 MiB (0.3 times raw) |
+| Read per pixel | 232 us | 236 us and 228 us |
+
+- **Run-length coding cut the disk use about 2.8 to 3 times** in this test, with no visible cost in time on this drive. The tile files are the same files in the same number (3,900); only their size changed.
+- **A stroke still costs about 0.7 MiB on disk for the first 300 strokes, and about 0.9 MiB on the branches.** A thousand strokes would be about 740 MiB on the same estimate, which is below the raw image size; it was about 2.2 GiB without compression. That is an extrapolation, not a measurement.
+- **Why it helps this much, and why it may not in real painting.** A stroke touches 8 or 9 tiles but changes only a part of each, and the rest of the tile is flat or empty, which is exactly what run-length coding is good at. The soft brush here adds grain only inside the stroke. Real brushes, textures, photographs and filters give noisier tiles, and a tile that does not shrink is stored as it is, so the real saving can be much smaller. The test image starts empty, which also flatters the result.
+- **Not measured:** the time spent coding and decoding on its own (it did not show up in these runs, which are limited by writing files), Linux, other drives, and tiles of other sizes. Disk use is deterministic, so Linux and other drives would show the same sizes; only the times could differ, and they are expected to differ little for a codec this simple.
+- **Next:** a stronger method (LZ4, which needs a new crate) could be compared against these numbers, but with this workload the simple method already removes most of the cost, so the better question may be whether real painted images (not synthetic strokes) compress like this.
+
 ## What the numbers say
 
 - **The RAM budget holds.** The cache filled to 64 MiB and stayed there while a 1 GiB image was painted, and all pixels were right. The 64 MiB is the cache only. The whole program peaked at 75 to 78.5 MiB on Linux (not measured on Windows).
@@ -179,6 +198,6 @@ Keep **256** as the prototype's default tile size, but treat the choice as open.
 - **One computer, a few runs.** Three drives and two operating systems on one computer, with large run-to-run noise. The HDD with flushing was run once, because it took several minutes. Times from a different processor or a different disk could rank the tile sizes differently.
 - **Memory of the whole program is not measured on Windows.** It was measured on Linux only (75 to 78.5 MiB with small strokes and 149 MiB with big ones, both including the test's own bookkeeping).
 - **Flushing was not measured everywhere.** Flushing every tile on Windows was measured only on SSD 2, and flushing at save only for one save of all files at the end. Flushing outside the lock, in a background thread, or in several threads at once was not tried.
-- **Compression was not tried.** It needs a crate (for example flate2 or zstd) and is a separate step.
+- **Compression was tried only in its simplest form (run-length coding), on synthetic strokes on an empty image.** See the section on run-length coding above. A stronger method needs a crate and is a separate step.
 - **The check is a sample.** About one painted pixel in 64 is remembered, and at most 2,000 of those are checked per branch, so most painted pixels are never compared.
 - **No power-cut or full-disk tests.** The tool stops at its own 2 GiB disk limit. The completed runs stayed below it; the first 1,000-stroke attempt with big strokes reached it.
