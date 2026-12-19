@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Nick Volpison (aka Nelson Volpiano Neto) and contributors
 
+use crate::codec::Codec;
 use crate::error::StoreError;
 use crate::history::HistoryTree;
 use crate::manifest::{counter_of, load_manifest, parse_tile_id, save_manifest, Manifest};
@@ -34,6 +35,8 @@ pub struct StoreInner {
     manifest_extra: BTreeMap<String, serde_json::Value>,
     /// When tile files are flushed to disk (`sync_all`). Off by default.
     tile_sync: TileSync,
+    /// How the pixels of new tile files are stored.
+    codec: Codec,
     /// Tile files written since the last save that still have to be flushed (`TileSync::AtSave`).
     unsynced: Vec<TileId>,
 }
@@ -77,6 +80,7 @@ impl StoreInner {
             tile_table: HashMap::new(),
             cache: TileCache::new(ram_budget),
             tile_sync: TileSync::Off,
+            codec: Codec::Raw,
             unsynced: Vec::new(),
             history,
             current_branch: "master".to_string(),
@@ -130,6 +134,7 @@ impl StoreInner {
                 tile_table: HashMap::new(),
                 cache: TileCache::new(config.ram_budget_bytes),
                 tile_sync: TileSync::Off,
+                codec: Codec::Raw,
                 unsynced: Vec::new(),
                 history,
                 current_branch: manifest.current_branch,
@@ -276,7 +281,7 @@ impl StoreInner {
     ) -> Result<usize, StoreError> {
         for tile_id in changes.values() {
             let tile_bytes = match self.cache.map.get(tile_id) {
-                Some(entry) => entry.tile.to_bytes(),
+                Some(entry) => entry.tile.to_bytes_with(self.codec),
                 None => return Err(StoreError::TileNotFound(tile_id.to_string())),
             };
 
@@ -313,7 +318,9 @@ impl StoreInner {
 
         let data = fs::read(&tile_path).map_err(|e| StoreError::IoError(e))?;
 
-        let tile = Tile::from_bytes(&data, id)
+        // The size is checked from the header, before any pixels are unpacked.
+        let size = Some((self.tile_size, self.tile_size));
+        let tile = Tile::from_bytes_sized(&data, id, size)
             .map_err(|msg| StoreError::CorruptTile(format!("{} ({})", id, msg)))?;
         // A tile of another size would make pixel reads go outside it. The history file can
         // be edited or mixed up with another image's tiles, so check before using the tile.
@@ -327,6 +334,11 @@ impl StoreInner {
         self.cache.insert(tile.clone());
 
         Ok(tile)
+    }
+
+    /// Choose how new tile files store their pixels (see `TileStore::set_tile_codec`).
+    pub fn set_codec(&mut self, codec: Codec) {
+        self.codec = codec;
     }
 
     /// Choose when tile files are flushed (see `TileStore::set_tile_sync`).
