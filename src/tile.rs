@@ -128,7 +128,10 @@ impl Tile {
     ) -> Result<Self, String> {
         // A version 2 file starts with the magic. Anything else is read as version 1, which
         // starts with the tile ID (any ID that was valid then still reads).
-        if data.len() >= MAGIC.len() && &data[..MAGIC.len()] == MAGIC {
+        // A version 1 file whose ID is exactly what is expected is version 1, even if that ID
+        // happens to start with the magic (a version 2 file has the format version there).
+        let is_v1_for_this_id = data.len() >= 16 && data[..16] == expected_id.0;
+        if data.len() >= MAGIC.len() && &data[..MAGIC.len()] == MAGIC && !is_v1_for_this_id {
             Self::from_bytes_v2(data, expected_id, size)
         } else {
             Self::from_bytes_v1(data, expected_id, size)
@@ -390,6 +393,19 @@ mod tests {
         let t = painted(id);
         let loaded = Tile::from_bytes(&version_1_bytes(&t), &id).unwrap();
         assert_eq!(loaded.data, t.data);
+    }
+
+    #[test]
+    fn a_version_1_file_whose_id_starts_with_the_magic_is_still_read() {
+        let mut bytes = [0u8; 16];
+        bytes[..8].copy_from_slice(MAGIC);
+        let id = TileId(bytes);
+        let t = painted(id);
+        let loaded = Tile::from_bytes(&version_1_bytes(&t), &id).unwrap();
+        assert_eq!(loaded.data, t.data);
+        // And a version 2 file for the same ID reads too.
+        let v2 = t.to_bytes_with(Codec::Rle);
+        assert_eq!(Tile::from_bytes(&v2, &id).unwrap().data, t.data);
     }
 
     #[test]
