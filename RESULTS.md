@@ -157,7 +157,7 @@ One run on Windows with SSD 2, same strokes (radius 40, 60 dabs, soft), 300 stro
 
 ## Run-length coding of tile files
 
-The same big-stroke test as above (radius 40, 60 dabs, soft brush, 300 strokes plus 3 branches of 50, tile 256, no flushing), on Windows with SSD 2, with `--codec rle`. It was run twice; the disk numbers were identical, as expected, and the times differ by the usual noise. The "as they are" column is the earlier run of the same test without compression. 0 wrong pixels in every run, and the disk limit was not reached.
+The same big-stroke test as above (radius 40, 60 dabs, soft brush, 300 strokes plus 3 branches of 50, tile 256, no flushing), on Windows with SSD 2, with `--codec rle`. It was run twice there, and once more for each setting on Linux (see below); the disk numbers were identical, as expected, and the times differ by the usual noise. The "as they are" column is the earlier run of the same test without compression. 0 wrong pixels in every run, and the disk limit was not reached.
 
 | | As they are | Run-length coded |
 |---|---|---|
@@ -171,7 +171,8 @@ The same big-stroke test as above (radius 40, 60 dabs, soft brush, 300 strokes p
 - **Run-length coding cut the disk use about 2.8 to 3 times** in this test, with no visible cost in time on this drive. The tile files are the same files in the same number (3,900); only their size changed.
 - **A stroke still costs about 0.7 MiB on disk for the first 300 strokes, and about 0.9 MiB on the branches.** A thousand strokes would be about 740 MiB on the same estimate, which is below the raw image size; it was about 2.2 GiB without compression. That is an extrapolation, not a measurement.
 - **Why it helps this much, and why it may not in real painting.** A stroke touches 8 or 9 tiles but changes only a part of each, and the rest of the tile is flat or empty, which is exactly what run-length coding is good at. The soft brush here adds grain only inside the stroke. Real brushes, textures, photographs and filters give noisier tiles, and a tile that does not shrink is stored as it is, so the real saving can be much smaller. The test image starts empty, which also flatters the result.
-- **Not measured:** the time spent coding and decoding on its own (it did not show up in these runs, which are limited by writing files), Linux, other drives, and tiles of other sizes. Disk use is deterministic, so Linux and other drives would show the same sizes; only the times could differ, and they are expected to differ little for a codec this simple.
+- **Linux gave the same sizes.** One run of each on Linux (the drive was not noted here), same settings: 659.6 MiB raw and 222.9 MiB run-length coded after 300 strokes, 975.2 and 350.6 MiB in 3,900 files before purge, 0 wrong pixels. Times for 300 strokes were 18.8 s raw and 18.3 s coded; the whole program used 148.9 and 151.0 MiB of memory at its highest. So on this machine the coding showed no cost in time or memory either (one run each, noise is about 30%).
+- **Not measured:** the time spent coding and decoding on its own (it did not show up in these runs, which are limited by writing files), other drives, and tiles of other sizes.
 - **Next:** a stronger method (LZ4, which needs a new crate) could be compared against these numbers, but with this workload the simple method already removes most of the cost, so the better question may be whether real painted images (not synthetic strokes) compress like this.
 
 ## What the numbers say
