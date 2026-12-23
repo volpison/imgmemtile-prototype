@@ -1077,7 +1077,7 @@ pub fn render_markdown(options: &Options, results: &Results) -> String {
     let _ = writeln!(out, "{header}\n{rule}");
     row(
         &mut out,
-        "Size of one tile file",
+        "Size of one uncompressed tile file",
         results
             .runs
             .iter()
