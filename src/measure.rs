@@ -8,6 +8,7 @@
 //! of the store, not part of it: the disk limit here is a limit of the test, and the store has
 //! no limit of its own yet.
 
+use crate::codec::Codec;
 use crate::error::StoreError;
 use crate::store::{StoreConfig, TileStore, TileSync};
 use crate::tile::{Tile, TileId};
@@ -78,6 +79,8 @@ pub struct Options {
     /// When tile files are flushed to disk (`sync_all`).
     pub tile_sync: TileSync,
     pub brush: Brush,
+    /// How the pixels of tile files are stored.
+    pub codec: Codec,
     /// Radius of a dab in pixels, and the number of dabs in a stroke. A bigger or longer
     /// stroke touches more tiles, so it costs more disk.
     pub radius: u32,
@@ -101,6 +104,7 @@ impl Default for Options {
             skip_reload: false,
             tile_sync: TileSync::Off,
             brush: Brush::Hard,
+            codec: Codec::Raw,
             radius: DEFAULT_RADIUS,
             dabs: DEFAULT_DABS,
         }
@@ -133,6 +137,8 @@ Usage: measure [options]
   --dabs N            dabs in a stroke, 1 to 2000              (default 20)
   --brush hard|soft   hard: solid round dabs (the first measurements);
                       soft: soft edges and grain, like real painting   (default hard)
+  --codec raw|rle     how tile files store their pixels: as they are, or run-length coded
+                      (default raw). Use --brush soft, or the result means little.
   --keep              do not remove the tile folder at the end
   --sync-tiles        flush every tile file to disk as it is written (slow, safer)
   --sync-at-save      flush the tile files all together when the image is saved, before
@@ -250,6 +256,13 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
             "--seed" => options.seed = parse_number(flag, &value(flag)?)?,
             "--radius" => options.radius = parse_u32(flag, &value(flag)?)?,
             "--dabs" => options.dabs = parse_u32(flag, &value(flag)?)?,
+            "--codec" => {
+                options.codec = match value(flag)?.trim().to_ascii_lowercase().as_str() {
+                    "raw" => Codec::Raw,
+                    "rle" => Codec::Rle,
+                    other => return Err(format!("--codec must be raw or rle, not \"{other}\".")),
+                }
+            }
             "--brush" => {
                 options.brush = match value(flag)?.trim().to_ascii_lowercase().as_str() {
                     "hard" => Brush::Hard,
@@ -730,6 +743,7 @@ fn run_one(
     };
     let store = TileStore::new(config.clone(), tile).map_err(describe)?;
     store.set_tile_sync(options.tile_sync).map_err(describe)?;
+    store.set_tile_codec(options.codec).map_err(describe)?;
 
     let mut run = TileRun {
         tile_size: tile,
@@ -799,6 +813,7 @@ fn run_one(
         ));
         let started = Instant::now();
         let before = tiles_written;
+        let (bytes_before_branches, _) = scan_folder(&folder).map_err(|e| e.to_string())?;
         let mut strokes_done = 0u32;
         'branches: for b in 1..=options.branches {
             let name = format!("branch-{b}");
@@ -842,7 +857,9 @@ fn run_one(
         run.branch_secs = started.elapsed().as_secs_f64();
         run.branch_tiles_written = tiles_written - before;
         run.branch_strokes_done = strokes_done;
-        run.branch_bytes = run.branch_tiles_written * run.tile_file_bytes;
+        // What is really on disk, so a compressed run shows its real size.
+        let (bytes_now, _) = scan_folder(&folder).map_err(|e| e.to_string())?;
+        run.branch_bytes = bytes_now.saturating_sub(bytes_before_branches);
     }
 
     // Anything not committed (a stop in the middle of a stroke cannot happen: strokes are
@@ -868,6 +885,7 @@ fn run_one(
         reopened
             .set_tile_sync(options.tile_sync)
             .map_err(describe)?;
+        reopened.set_tile_codec(options.codec).map_err(describe)?;
         run.open_secs = Some(started.elapsed().as_secs_f64());
 
         let started = Instant::now();
@@ -1020,6 +1038,14 @@ pub fn render_markdown(options: &Options, results: &Results) -> String {
     );
     let _ = writeln!(
         out,
+        "| Tile file pixels | {} |",
+        match options.codec {
+            Codec::Raw => "as they are",
+            Codec::Rle => "run-length coded (a tile that does not shrink is stored as it is)",
+        }
+    );
+    let _ = writeln!(
+        out,
         "| Build | {} |",
         if cfg!(debug_assertions) {
             "**debug: slow, the times mean nothing. Use --release.**"
@@ -1051,7 +1077,7 @@ pub fn render_markdown(options: &Options, results: &Results) -> String {
     let _ = writeln!(out, "{header}\n{rule}");
     row(
         &mut out,
-        "Size of one tile file",
+        "Size of one uncompressed tile file",
         results
             .runs
             .iter()
@@ -1378,6 +1404,15 @@ mod tests {
         }
         let skipped = parsed(&["--sync-at-save", "--skip-reload"]).unwrap_err();
         assert!(skipped.contains("needs the save"), "{skipped}");
+    }
+
+    #[test]
+    fn the_codec_can_be_chosen_and_is_raw_by_default() {
+        assert_eq!(parsed(&[]).unwrap().codec, Codec::Raw);
+        assert_eq!(parsed(&["--codec", "rle"]).unwrap().codec, Codec::Rle);
+        assert_eq!(parsed(&["--codec=RAW"]).unwrap().codec, Codec::Raw);
+        let error = parsed(&["--codec", "lz4"]).unwrap_err();
+        assert!(error.contains("raw or rle"), "{error}");
     }
 
     #[test]

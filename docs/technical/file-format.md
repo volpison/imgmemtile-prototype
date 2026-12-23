@@ -1,18 +1,34 @@
 # File format
 
-Only tiles are written to disk, plus a `.lock` file while a store is using the folder (if a crash leaves it behind, delete it). History and branches are not saved yet, and there is no `schema_version`; both belong to roadmap step 5. Nothing here is stable.
+A saved image is a folder with tile files, a history file (`manifest.json`) and a `.lock` file while a store is using the folder (if a crash leaves it behind, delete it). This is a prototype; the formats are versioned, but nothing here is final.
 
-Each tile is a file named after its ID, ending in `.bin`:
+Each tile is a file named after its ID, ending in `.bin`. This section describes tile file format **version 2** (written since the compression step). Version 1 files are still read.
 
 | Bytes | Content |
 |---|---|
+| 8 | Magic: the text `TILEUNDO` |
+| 4 | Format version, little-endian (2) |
+| 1 | Storage method for the pixels: 0 = as they are, 1 = run-length coded (see below) |
+| 3 | Zero (reserved) |
 | 16 | Tile ID (a counter in the first 8 bytes, little-endian; all zeros is never used) |
 | 4 | Width, little-endian |
 | 4 | Height, little-endian |
-| width x height x 4 | RGBA8 pixels |
-| 4 | CRC32 of the pixels only |
+| 4 | Length in bytes of the stored pixels, little-endian |
+| stored length | The pixels (RGBA8), stored as the method says |
+| 4 | CRC32 of the pixels **after** unpacking |
 
-When a tile is read, the ID, the size (checked against the length of the pixels) and the checksum must all match, or the file is refused. The checksum does not cover the header, so a damaged size that still fits the length (for example width and height swapped) would not be noticed. A later format version could cover the whole file.
+**Run-length coding (method 1)** works on whole pixels (4 bytes). Each step starts with a control byte `c`: from 0 to 127, the next `c + 1` pixels follow as they are; from 128 to 255, the next single pixel is repeated `c - 126` times (2 to 129). A tile that would not get smaller is stored with method 0, so a file can use either method whatever the store was set to. Pixels in RAM are never compressed.
+
+**Version 1** (the first format) had no magic and no version: 16 bytes of ID, width, height, raw pixels, CRC32. A reader tells them apart by the first 8 bytes: a version 2 file starts with the magic, anything else is read as version 1. Version 1 files are read as they are; they are never rewritten, because tile files never change after they are written.
+
+When a tile is read, the ID, the size and the checksum must all match, or the file is refused. For version 2 the stored length must match the file, the unpacked pixels must be exactly width x height x 4 bytes (the decoder never produces more than that), and a header that claims more pixels than the file can hold (the stored length for raw, 104 times the stored length for run-length coding) is refused, so a damaged size cannot make the program ask for a lot of memory. When the store reads a tile, the size in the header must also be the image's tile size, and this is checked before any pixels are unpacked. The checksum does not cover the header, so a damaged size that still fits would not be noticed. A file with a newer format version, or a storage method this program does not know, is refused with a message that says it may come from a newer version of the program.
+
+### Tile file version history
+
+| Version | Change |
+|---|---|
+| 1 | First version: raw pixels only. |
+| 2 | Magic, format version, storage method and stored length added; pixels may be run-length coded. |
 
 ## The history file (`manifest.json`)
 

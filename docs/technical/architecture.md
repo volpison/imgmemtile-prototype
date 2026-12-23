@@ -3,6 +3,7 @@
 | File in `src/` | What it does |
 |---|---|
 | `tile.rs` | A tile, its ID and its bytes on disk |
+| `codec.rs` | How tile pixels are stored in a file (as they are, or run-length coded) |
 | `history.rs` | History nodes and branches: commit, undo, redo, branch (no disk access) |
 | `manifest.rs` | The history file: turns a history into text and back, and checks it (no tile folder access) |
 | `store_cache.rs` | Tiles held in RAM, least recently used leaves first |
